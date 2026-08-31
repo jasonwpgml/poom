@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "poom-local"
+dynamic = ["version"]
+description = "Validated local Ollama workers for commit, extraction, and classification tasks"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["requests>=2.28"]
+
+[project.scripts]
+poom = "poom.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "poom.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["poom*"]
+
+[tool.setuptools.package-data]
+poom = ["prompts/*.txt", "golden/*/*.json"]

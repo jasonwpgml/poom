@@ -1,0 +1,8 @@
+
+Examples of the required output shape:
+
+Source clearly satisfies the first category.
+{"label":{{FIRST_LABEL}},"confidence":0.96}
+
+Source clearly satisfies the other category.
+{"label":{{SECOND_LABEL}},"confidence":0.94}

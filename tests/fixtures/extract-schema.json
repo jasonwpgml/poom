@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "project": {"type": "string"},
+    "city": {"type": "string"},
+    "channel": {"type": "string"}
+  },
+  "required": ["project", "city", "channel"],
+  "additionalProperties": false
+}

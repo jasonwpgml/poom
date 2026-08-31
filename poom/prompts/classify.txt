@@ -1,0 +1,14 @@
+Classify the source document into exactly one allowed label.
+
+Allowed labels, in canonical spelling: {{LABELS}}
+{{BIAS}}
+
+Rules:
+- The label must exactly match one allowed label.
+- confidence must be a number from 0 to 1 reflecting support in the source.
+- Return JSON only with label and confidence. No explanation or markdown.
+{{FEWSHOT}}
+Source document:
+<<<SOURCE
+{{SOURCE}}
+SOURCE

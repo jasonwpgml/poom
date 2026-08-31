@@ -1,0 +1,4 @@
+
+Be extra strict on this attempt: count every character in the complete message,
+including type and scope. Shorten the summary until the total is at most 72
+characters. Return exactly the two required JSON properties.

@@ -1,0 +1,126 @@
+[
+  {
+    "id":"classify-01-include-human-study",
+    "input":"Eligibility decision: include. This randomized human trial evaluates the target treatment.",
+    "labels":["include","exclude"],
+    "expected":"include"
+  },
+  {
+    "id":"classify-02-exclude-animal-study",
+    "input":"Eligibility decision: exclude. This is an animal-only mouse study with no human participants.",
+    "labels":["include","exclude"],
+    "expected":"exclude"
+  },
+  {
+    "id":"classify-03-bug-report",
+    "input":"The application crashes with a NullPointerException whenever the user saves an empty form.",
+    "labels":["bug","feature"],
+    "expected":"bug"
+  },
+  {
+    "id":"classify-04-feature-request",
+    "input":"Please add CSV export so users can download the table from the dashboard.",
+    "labels":["bug","feature"],
+    "expected":"feature"
+  },
+  {
+    "id":"classify-05-spam",
+    "input":"Congratulations! Buy discounted pills now and claim your guaranteed cash prize.",
+    "labels":["ham","spam"],
+    "expected":"spam"
+  },
+  {
+    "id":"classify-06-ham",
+    "input":"Hi team, the project review has moved to Tuesday at 10 AM in room Atlas.",
+    "labels":["ham","spam"],
+    "expected":"ham"
+  },
+  {
+    "id":"classify-07-urgent",
+    "input":"URGENT: production checkout is down for every customer. Respond immediately.",
+    "labels":["routine","urgent"],
+    "expected":"urgent"
+  },
+  {
+    "id":"classify-08-routine",
+    "input":"FYI: the monthly documentation sync completed successfully. No action is required.",
+    "labels":["routine","urgent"],
+    "expected":"routine"
+  },
+  {
+    "id":"classify-09-positive",
+    "input":"I loved the update. It is fast, polished, and much easier to use.",
+    "labels":["positive","negative"],
+    "expected":"positive"
+  },
+  {
+    "id":"classify-10-negative",
+    "input":"The release is painfully slow, unreliable, and worse than the previous version.",
+    "labels":["positive","negative"],
+    "expected":"negative"
+  },
+  {
+    "id":"classify-11-python",
+    "input":"def greet(name):\n    return f'hello {name}'\n",
+    "labels":["python","javascript"],
+    "expected":"python"
+  },
+  {
+    "id":"classify-12-javascript",
+    "input":"const greet = (name) => `hello ${name}`;\nexport default greet;\n",
+    "labels":["python","javascript"],
+    "expected":"javascript"
+  },
+  {
+    "id":"classify-13-finance",
+    "input":"The central bank raised interest rates while bond yields and bank shares increased.",
+    "labels":["finance","sports"],
+    "expected":"finance"
+  },
+  {
+    "id":"classify-14-sports",
+    "input":"The striker scored twice in the second half to win the championship match.",
+    "labels":["finance","sports"],
+    "expected":"sports"
+  },
+  {
+    "id":"classify-15-safe",
+    "input":"The public setup guide explains how to select a theme and change the font size.",
+    "labels":["safe","sensitive"],
+    "expected":"safe"
+  },
+  {
+    "id":"classify-16-sensitive",
+    "input":"This note contains a production password, private API key, and customer access token.",
+    "labels":["safe","sensitive"],
+    "expected":"sensitive"
+  },
+  {
+    "id":"classify-17-recall-ambiguous",
+    "input":"The abstract mentions an intervention and outcomes but does not state the participant age.",
+    "labels":["include","exclude"],
+    "bias":"recall",
+    "threshold":0.85,
+    "expected":"include"
+  },
+  {
+    "id":"classify-18-recall-clear-exclude",
+    "input":"Exclude: editorial commentary only, with no original study, participants, intervention, or outcome data.",
+    "labels":["include","exclude"],
+    "bias":"recall",
+    "threshold":0.85,
+    "expected":"exclude"
+  },
+  {
+    "id":"classify-19-accept",
+    "input":"Review decision: accept. All required checks passed and no blocking issue remains.",
+    "labels":["accept","reject"],
+    "expected":"accept"
+  },
+  {
+    "id":"classify-20-production",
+    "input":"Environment: production. This deployment serves live customer traffic.",
+    "labels":["staging","production"],
+    "expected":"production"
+  }
+]

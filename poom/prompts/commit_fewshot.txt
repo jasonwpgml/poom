@@ -1,0 +1,12 @@
+
+Examples of correct output:
+
+diff --git a/api/auth.py b/api/auth.py
+-    token = jwt.decode(raw, verify=False)
++    token = jwt.decode(raw, key, algorithms=["HS256"])
+{"message": "fix(auth): verify jwt signature on decode", "confidence": 0.93}
+
+diff --git a/README.md b/README.md
++## Installation
++Run `pip install poom` and set POOM_MODEL.
+{"message": "docs: add installation section to readme", "confidence": 0.88}

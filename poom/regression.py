@@ -1,0 +1,154 @@
+"""Phase 2 golden-set execution and previous-run regression detection."""
+
+import json
+import os
+import tempfile
+import time
+
+from poom import runner
+from poom.errors import PoomError, SchemaFail
+from poom.workers import classify, commit, extract
+
+
+GOLDEN_ROOT = os.path.join(os.path.dirname(__file__), "golden")
+WORKERS = ("commit", "extract", "classify")
+
+
+def _load_cases(root, worker):
+    path = os.path.join(root, worker, "cases.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            cases = json.load(fh)
+    except (OSError, UnicodeError, ValueError):
+        raise SchemaFail("unable to load %s golden cases" % worker)
+    if not isinstance(cases, list) or len(cases) != 20:
+        raise SchemaFail("%s golden set must contain exactly 20 cases" % worker)
+    ids = [case.get("id") for case in cases if isinstance(case, dict)]
+    if len(ids) != 20 or len(set(ids)) != 20 or not all(isinstance(item, str) for item in ids):
+        raise SchemaFail("%s golden cases require 20 unique string ids" % worker)
+    return cases
+
+
+def _commit_matches(obj, expected):
+    message = obj["message"].casefold()
+    prefixes = expected.get("prefixes")
+    if prefixes is None:
+        prefix = expected.get("prefix")
+        prefixes = [prefix] if prefix else []
+    prefix_ok = not prefixes or any(
+        message.startswith(prefix.casefold() + ":")
+        or message.startswith(prefix.casefold() + "(") for prefix in prefixes)
+    all_ok = all(item.casefold() in message for item in expected.get("contains", []))
+    alternatives = expected.get("contains_any", [])
+    any_ok = not alternatives or any(item.casefold() in message for item in alternatives)
+    return prefix_ok and all_ok and any_ok
+
+
+def _run_case(worker, case, model):
+    if worker == "commit":
+        obj, attempts = commit.run(source=case["input"], model=model)
+        return _commit_matches(obj, case["expected"]), attempts
+
+    with tempfile.TemporaryDirectory(prefix="poom-golden-") as temp_dir:
+        source_path = os.path.join(temp_dir, "source.txt")
+        with open(source_path, "w", encoding="utf-8") as fh:
+            fh.write(case["input"])
+        if worker == "extract":
+            schema_path = os.path.join(temp_dir, "schema.json")
+            with open(schema_path, "w", encoding="utf-8") as fh:
+                json.dump(case["schema"], fh, ensure_ascii=False)
+            obj, attempts = extract.run(source_path, schema_path, model=model)
+            return obj == case["expected"], attempts
+        obj, attempts = classify.run(
+            source_path, case["labels"], bias=case.get("bias"),
+            threshold=case.get("threshold"), model=model)
+        return obj["label"] == case["expected"], attempts
+
+
+def _load_previous(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError, UnicodeError):
+        return {}
+
+
+def _save(path, data):
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    fd, temp_path = tempfile.mkstemp(prefix="poom-test-", suffix=".json", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=2)
+        os.replace(temp_path, path)
+    except Exception:
+        try:
+            os.unlink(temp_path)
+        except OSError:
+            pass
+        raise
+
+
+def run(root=None, last_path=None, gate=90.0, model=None, only=None, save=True):
+    root = root or GOLDEN_ROOT
+    model = model or runner.MODEL
+    selected = (only,) if only else WORKERS
+    last_path = last_path or os.path.join(os.path.expanduser("~"), ".poom", "test-last.json")
+    previous = _load_previous(last_path)
+    previous_rates = previous.get("rates", {}) if isinstance(previous.get("rates"), dict) else {}
+    results = {}
+    regressions = []
+
+    for worker in selected:
+        cases = _load_cases(root, worker)
+        rows = []
+        print("running %s golden set (%d cases) ..." % (worker, len(cases)))
+        for index, case in enumerate(cases, 1):
+            started = time.perf_counter()
+            code = "OK"
+            attempts = 0
+            try:
+                passed, attempts = _run_case(worker, case, model)
+                if not passed:
+                    code = "MISMATCH"
+            except PoomError as exc:
+                passed, code = False, exc.code
+            except (KeyError, TypeError, ValueError):
+                passed, code = False, "INVALID_CASE"
+            rows.append({"id": case["id"], "passed": passed, "code": code,
+                         "attempts": attempts,
+                         "latency_ms": round((time.perf_counter() - started) * 1000.0, 3)})
+            print("  %02d/%02d  %s  %s" %
+                  (index, len(cases), case["id"], "PASS" if passed else "FAIL " + code))
+
+        passed_count = sum(row["passed"] for row in rows)
+        rate = 100.0 * passed_count / len(rows)
+        previous_rate = previous_rates.get(worker)
+        delta = rate - previous_rate if isinstance(previous_rate, (int, float)) else None
+        if delta is not None and delta <= -10.0:
+            regressions.append(worker)
+        results[worker] = {"passed": passed_count, "total": len(rows),
+                           "rate": rate, "delta": delta, "cases": rows}
+
+    print("\npoom test summary")
+    for worker in selected:
+        item = results[worker]
+        delta = "baseline" if item["delta"] is None else "%+.1f%%p" % item["delta"]
+        print("  %-8s %5.1f%% (%d/%d)  %s" %
+              (worker, item["rate"], item["passed"], item["total"], delta))
+
+    rates = dict(previous_rates)
+    rates.update({worker: results[worker]["rate"] for worker in selected})
+    output = {"model": model, "rates": rates,
+              "workers": results, "regressions": regressions}
+    if save:
+        _save(last_path, output)
+        print("result: %s" % last_path)
+
+    below_gate = [worker for worker in selected if results[worker]["rate"] < gate]
+    if regressions:
+        print("regression: >=10%%p drop in %s" % ", ".join(regressions))
+    if below_gate:
+        print("gate: below %.0f%% in %s" % (gate, ", ".join(below_gate)))
+    return 1 if regressions or below_gate else 0

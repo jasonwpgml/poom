@@ -1,0 +1,102 @@
+[
+  {
+    "id": "commit-01-auth-expiry",
+    "input": "diff --git a/api/auth.py b/api/auth.py\n--- a/api/auth.py\n+++ b/api/auth.py\n@@ -12,2 +12,3 @@\n-    return decode(token)\n+    payload = decode(token)\n+    verify_expiry(payload)\n+    return payload\n",
+    "expected": {"prefixes": ["fix","feat"], "contains": ["expir"]}
+  },
+  {
+    "id": "commit-02-cli-verbose",
+    "input": "diff --git a/cli.py b/cli.py\n--- a/cli.py\n+++ b/cli.py\n@@ -8,2 +8,3 @@\n parser = ArgumentParser()\n+parser.add_argument('--verbose', action='store_true')\n args = parser.parse_args()\n",
+    "expected": {"prefix": "feat", "contains": ["verbose"]}
+  },
+  {
+    "id": "commit-03-temp-cleanup-test",
+    "input": "diff --git a/tests/test_io.py b/tests/test_io.py\n--- a/tests/test_io.py\n+++ b/tests/test_io.py\n@@ -20,2 +20,4 @@\n def test_write():\n+    self.addCleanup(remove_temp_files)\n     write_fixture()\n",
+    "expected": {"prefix": "test", "contains": ["cleanup"]}
+  },
+  {
+    "id": "commit-04-install-docs",
+    "input": "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,2 +1,5 @@\n # Tool\n+## Installation\n+Run `pip install tool` before starting.\n",
+    "expected": {"prefix": "docs", "contains": ["install"]}
+  },
+  {
+    "id": "commit-05-cache-lookup",
+    "input": "diff --git a/cache.py b/cache.py\n--- a/cache.py\n+++ b/cache.py\n@@ -7,3 +7,4 @@\n def lookup(key):\n-    return scan_all(key)\n+    index = build_index()\n+    return index.get(key)\n",
+    "expected": {"prefixes": ["perf","refactor"], "contains": ["cache"]}
+  },
+  {
+    "id": "commit-06-arm64-build",
+    "input": "diff --git a/build.sh b/build.sh\n--- a/build.sh\n+++ b/build.sh\n@@ -3,2 +3,3 @@\n build linux-amd64\n+build linux-arm64\n",
+    "expected": {"prefix": "build", "contains": ["arm64"]}
+  },
+  {
+    "id": "commit-07-parser-refactor",
+    "input": "diff --git a/parser.py b/parser.py\n--- a/parser.py\n+++ b/parser.py\n@@ -2,5 +2,6 @@\n-def parse(raw):\n-    head = raw.split(':')[0]\n-    body = raw.split(':')[1]\n+def split_parts(raw):\n+    return raw.split(':', 1)\n+def parse(raw):\n+    head, body = split_parts(raw)\n     return head, body\n",
+    "expected": {"prefix": "refactor", "contains": ["pars"]}
+  },
+  {
+    "id": "commit-08-dependency-update",
+    "input": "diff --git a/requirements.txt b/requirements.txt\n--- a/requirements.txt\n+++ b/requirements.txt\n@@ -1 +1 @@\n-requests==2.31.0\n+requests==2.32.4\n",
+    "expected": {"prefix": "chore", "contains": ["requests"]}
+  },
+  {
+    "id": "commit-09-retry-backoff",
+    "input": "diff --git a/retry.py b/retry.py\n--- a/retry.py\n+++ b/retry.py\n@@ -10,2 +10,2 @@\n-    sleep(attempt)\n+    sleep(2 ** attempt)\n",
+    "expected": {"prefixes": ["fix","refactor"], "contains": ["backoff"]}
+  },
+  {
+    "id": "commit-10-csv-export",
+    "input": "diff --git a/export.py b/export.py\n--- a/export.py\n+++ b/export.py\n@@ -1,2 +1,5 @@\n+def export_csv(rows, stream):\n+    writer = csv.writer(stream)\n+    writer.writerows(rows)\n",
+    "expected": {"prefix": "feat", "contains": ["csv"]}
+  },
+  {
+    "id": "commit-11-config-docs",
+    "input": "diff --git a/docs/config.md b/docs/config.md\n--- a/docs/config.md\n+++ b/docs/config.md\n@@ -4,2 +4,4 @@\n ## Timeout\n+Set APP_TIMEOUT in seconds. The default is 30.\n",
+    "expected": {"prefix": "docs", "contains": ["timeout"]}
+  },
+  {
+    "id": "commit-12-invalid-token-test",
+    "input": "diff --git a/tests/test_auth.py b/tests/test_auth.py\n--- a/tests/test_auth.py\n+++ b/tests/test_auth.py\n@@ -8,2 +8,5 @@\n+def test_invalid_token_is_rejected():\n+    assert authenticate('invalid') is False\n",
+    "expected": {"prefix": "test", "contains": ["invalid"]}
+  },
+  {
+    "id": "commit-13-null-user",
+    "input": "diff --git a/users.py b/users.py\n--- a/users.py\n+++ b/users.py\n@@ -14,2 +14,4 @@\n def display_name(user):\n+    if user is None:\n+        return 'unknown'\n     return user.name\n",
+    "expected": {"prefix": "fix", "contains_any": ["null","none","missing"]}
+  },
+  {
+    "id": "commit-14-dark-mode",
+    "input": "diff --git a/theme.css b/theme.css\n--- a/theme.css\n+++ b/theme.css\n@@ -1,2 +1,5 @@\n+@media (prefers-color-scheme: dark) {\n+  body { background: #111; color: #eee; }\n+}\n",
+    "expected": {"prefix": "feat", "contains": ["dark"]}
+  },
+  {
+    "id": "commit-15-batch-inserts",
+    "input": "diff --git a/db.py b/db.py\n--- a/db.py\n+++ b/db.py\n@@ -22,4 +22,2 @@\n-for row in rows:\n-    cursor.execute(INSERT, row)\n+cursor.executemany(INSERT, rows)\n",
+    "expected": {"prefixes": ["perf","refactor"], "contains": ["insert"]}
+  },
+  {
+    "id": "commit-16-package-build",
+    "input": "diff --git a/pyproject.toml b/pyproject.toml\nnew file mode 100644\n--- /dev/null\n+++ b/pyproject.toml\n@@ -0,0 +1,4 @@\n+[build-system]\n+requires = ['setuptools>=68']\n+build-backend = 'setuptools.build_meta'\n",
+    "expected": {"prefixes": ["build","chore"], "contains_any": ["packag","pyproject","setuptools"]}
+  },
+  {
+    "id": "commit-17-date-helper",
+    "input": "diff --git a/dates.py b/dates.py\n--- a/dates.py\n+++ b/dates.py\n@@ -1,5 +1,6 @@\n+def iso_date(value):\n+    return value.strftime('%Y-%m-%d')\n def render_created(item):\n-    return item.created.strftime('%Y-%m-%d')\n+    return iso_date(item.created)\n",
+    "expected": {"prefix": "refactor", "contains": ["date"]}
+  },
+  {
+    "id": "commit-18-remove-debug-log",
+    "input": "diff --git a/service.py b/service.py\n--- a/service.py\n+++ b/service.py\n@@ -31,3 +31,2 @@\n-print('DEBUG raw request', request.body)\n return handle(request)\n",
+    "expected": {"prefixes": ["chore","refactor"], "contains": ["debug"]}
+  },
+  {
+    "id": "commit-19-windows-path",
+    "input": "diff --git a/paths.py b/paths.py\n--- a/paths.py\n+++ b/paths.py\n@@ -5,2 +5,2 @@\n-    return root + '/' + child\n+    return os.path.join(root, child)\n",
+    "expected": {"prefixes": ["fix","refactor"], "contains": ["path"]}
+  },
+  {
+    "id": "commit-20-pagination",
+    "input": "diff --git a/api/items.py b/api/items.py\n--- a/api/items.py\n+++ b/api/items.py\n@@ -2,2 +2,4 @@\n-def list_items():\n-    return query.all()\n+def list_items(page=1, size=50):\n+    offset = (page - 1) * size\n+    return query.limit(size).offset(offset)\n",
+    "expected": {"prefix": "feat", "contains": ["pagin"]}
+  }
+]

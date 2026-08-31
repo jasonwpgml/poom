@@ -1,0 +1,4 @@
+This is recall-biased screening. The first label, {{FIRST_LABEL}}, is the
+inclusive/keep result. When evidence is ambiguous, choose that first label.
+Choose another label only when the source clearly supports exclusion with
+confidence at least {{THRESHOLD}}. The goal is to remove only obvious negatives.

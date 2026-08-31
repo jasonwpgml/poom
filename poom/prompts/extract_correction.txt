@@ -1,0 +1,4 @@
+
+Be extra strict on this attempt. Check each output string character-for-character
+against the source before returning it. Do not use an empty string as a missing
+value and do not invent a value merely to satisfy a required property.

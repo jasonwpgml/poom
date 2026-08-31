@@ -1,0 +1,5 @@
+
+Be extra strict on this attempt. Copy label only from this exact list:
+{{LABELS}}
+Re-evaluate confidence from the supplied source and return only the two required
+JSON properties.

@@ -1,0 +1,16 @@
+Extract data from the source document into the supplied JSON schema.
+
+Rules:
+- Every string value in the output must be copied exactly as a contiguous,
+  literal substring of the source. Do not paraphrase, normalize, translate, or
+  infer a missing value.
+- Follow the schema exactly and return JSON only.
+- Do not include explanations, markdown, or properties absent from the schema.
+
+Target JSON schema:
+{{SCHEMA}}
+{{FEWSHOT}}
+Source document:
+<<<SOURCE
+{{SOURCE}}
+SOURCE

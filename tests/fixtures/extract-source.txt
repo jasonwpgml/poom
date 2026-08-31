@@ -1,0 +1,2 @@
+Project Poom is maintained in Seoul.
+Release channel: stable.

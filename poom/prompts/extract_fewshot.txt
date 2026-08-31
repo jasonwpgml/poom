@@ -1,0 +1,10 @@
+
+Examples of the literal-substring rule:
+
+Schema: {"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}
+Source: The office is in Seoul.
+Output: {"city":"Seoul"}
+
+Schema: {"type":"object","properties":{"tags":{"type":"array","items":{"type":"string"}}},"required":["tags"]}
+Source: Topics: safety, testing.
+Output: {"tags":["safety","testing"]}

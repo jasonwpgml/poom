@@ -1,0 +1,122 @@
+[
+  {
+    "id": "extract-01-city",
+    "input": "Headquarters city: Seoul.\n",
+    "schema": {"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},
+    "expected": {"city":"Seoul"}
+  },
+  {
+    "id": "extract-02-package",
+    "input": "Package name: Poom\nVersion: 0.2.0\n",
+    "schema": {"type":"object","properties":{"name":{"type":"string"},"version":{"type":"string"}},"required":["name","version"],"additionalProperties":false},
+    "expected": {"name":"Poom","version":"0.2.0"}
+  },
+  {
+    "id": "extract-03-tags",
+    "input": "Tags:\nsafety\ntesting\nlocal-llm\n",
+    "schema": {"type":"object","properties":{"tags":{"type":"array","items":{"type":"string"},"minItems":3,"maxItems":3}},"required":["tags"],"additionalProperties":false},
+    "expected": {"tags":["safety","testing","local-llm"]}
+  },
+  {
+    "id": "extract-04-book",
+    "input": "Title: The Quiet Engine\nAuthor: Mira Han\n",
+    "schema": {"type":"object","properties":{"title":{"type":"string"},"author":{"type":"string"}},"required":["title","author"],"additionalProperties":false},
+    "expected": {"title":"The Quiet Engine","author":"Mira Han"}
+  },
+  {
+    "id": "extract-05-contact",
+    "input": "Support email: help@example.com\n",
+    "schema": {"type":"object","properties":{"email":{"type":"string","pattern":"^[^ ]+@[^ ]+$"}},"required":["email"],"additionalProperties":false},
+    "expected": {"email":"help@example.com"}
+  },
+  {
+    "id": "extract-06-order",
+    "input": "Order ID: ORD-2048\nStatus: shipped\n",
+    "schema": {"type":"object","properties":{"order_id":{"type":"string"},"status":{"type":"string","enum":["pending","shipped","cancelled"]}},"required":["order_id","status"],"additionalProperties":false},
+    "expected": {"order_id":"ORD-2048","status":"shipped"}
+  },
+  {
+    "id": "extract-07-date",
+    "input": "Release date: 2026-08-26\n",
+    "schema": {"type":"object","properties":{"date":{"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}},"required":["date"],"additionalProperties":false},
+    "expected": {"date":"2026-08-26"}
+  },
+  {
+    "id": "extract-08-license",
+    "input": "Language: Python\nLicense: MIT\n",
+    "schema": {"type":"object","properties":{"language":{"type":"string"},"license":{"type":"string"}},"required":["language","license"],"additionalProperties":false},
+    "expected": {"language":"Python","license":"MIT"}
+  },
+  {
+    "id": "extract-09-incident",
+    "input": "Incident severity: critical\nAffected component: payment-api\n",
+    "schema": {"type":"object","properties":{"severity":{"type":"string","enum":["low","medium","high","critical"]},"component":{"type":"string"}},"required":["severity","component"],"additionalProperties":false},
+    "expected": {"severity":"critical","component":"payment-api"}
+  },
+  {
+    "id": "extract-10-market",
+    "input": "Country: Japan\nCurrency: JPY\n",
+    "schema": {"type":"object","properties":{"country":{"type":"string"},"currency":{"type":"string"}},"required":["country","currency"],"additionalProperties":false},
+    "expected": {"country":"Japan","currency":"JPY"}
+  },
+  {
+    "id": "extract-11-product",
+    "input": "Product: Paper Crane\nPrice: 12.50 USD\n",
+    "schema": {"type":"object","properties":{"product":{"type":"string"},"price":{"type":"string"}},"required":["product","price"],"additionalProperties":false},
+    "expected": {"product":"Paper Crane","price":"12.50 USD"}
+  },
+  {
+    "id": "extract-12-meeting",
+    "input": "Meeting room: Atlas\nStart time: 09:30 KST\n",
+    "schema": {"type":"object","properties":{"room":{"type":"string"},"start":{"type":"string"}},"required":["room","start"],"additionalProperties":false},
+    "expected": {"room":"Atlas","start":"09:30 KST"}
+  },
+  {
+    "id": "extract-13-git",
+    "input": "Branch: release/v2\nCommit: a1b2c3d\n",
+    "schema": {"type":"object","properties":{"branch":{"type":"string"},"commit":{"type":"string"}},"required":["branch","commit"],"additionalProperties":false},
+    "expected": {"branch":"release/v2","commit":"a1b2c3d"}
+  },
+  {
+    "id": "extract-14-weather",
+    "input": "Temperature: 24 C\nCondition: clear\n",
+    "schema": {"type":"object","properties":{"temperature":{"type":"string"},"condition":{"type":"string"}},"required":["temperature","condition"],"additionalProperties":false},
+    "expected": {"temperature":"24 C","condition":"clear"}
+  },
+  {
+    "id": "extract-15-database",
+    "input": "Database engine: PostgreSQL\nPort: 5432\n",
+    "schema": {"type":"object","properties":{"engine":{"type":"string"},"port":{"type":"string"}},"required":["engine","port"],"additionalProperties":false},
+    "expected": {"engine":"PostgreSQL","port":"5432"}
+  },
+  {
+    "id": "extract-16-colors",
+    "input": "Palette colors: amber, indigo, teal.\n",
+    "schema": {"type":"object","properties":{"colors":{"type":"array","items":{"type":"string"},"uniqueItems":true}},"required":["colors"],"additionalProperties":false},
+    "expected": {"colors":["amber","indigo","teal"]}
+  },
+  {
+    "id": "extract-17-wildlife",
+    "input": "Species: red panda\nHabitat: temperate forest\n",
+    "schema": {"type":"object","properties":{"species":{"type":"string"},"habitat":{"type":"string"}},"required":["species","habitat"],"additionalProperties":false},
+    "expected": {"species":"red panda","habitat":"temperate forest"}
+  },
+  {
+    "id": "extract-18-course",
+    "input": "Course: Distributed Systems\nInstructor: Alex Kim\n",
+    "schema": {"type":"object","properties":{"course":{"type":"string"},"instructor":{"type":"string"}},"required":["course","instructor"],"additionalProperties":false},
+    "expected": {"course":"Distributed Systems","instructor":"Alex Kim"}
+  },
+  {
+    "id": "extract-19-airport",
+    "input": "Airport: Incheon International Airport\nIATA code: ICN\n",
+    "schema": {"type":"object","properties":{"airport":{"type":"string"},"code":{"type":"string","minLength":3,"maxLength":3}},"required":["airport","code"],"additionalProperties":false},
+    "expected": {"airport":"Incheon International Airport","code":"ICN"}
+  },
+  {
+    "id": "extract-20-ticket",
+    "input": "Ticket: BUG-731\nOwner: platform-team\nPriority: high\n",
+    "schema": {"type":"object","properties":{"ticket":{"type":"string"},"owner":{"type":"string"},"priority":{"type":"string"}},"required":["ticket","owner","priority"],"additionalProperties":false},
+    "expected": {"ticket":"BUG-731","owner":"platform-team","priority":"high"}
+  }
+]
