@@ -11,6 +11,7 @@
 - Phase 1 `commit` / `extract` / `classify` 구현 및 Ollama 스모크 테스트 완료
 - Phase 2 워커별 골든셋 20개와 회귀 감지 완료
 - Phase 3 source-free JSONL 호출 로그와 최근 통계 완료
+- Phase 4 안전한 기준선 승격, 피드백, shadow 라우터, 감사 리포트 완료
 
 ## 요구사항
 
@@ -18,15 +19,18 @@
 - Python 3, 표준 라이브러리 + `requests`
 
 환경변수: `POOM_MODEL`, `POOM_HOST`, `POOM_TIMEOUT`, `POOM_MAX_CTX`, `POOM_KEEP_ALIVE`,
-`POOM_LOG`
+`POOM_LOG`, `POOM_FEEDBACK`, `POOM_ROUTER_LOG`, `POOM_ROUTER_MODE`
 
 ## 설치
 
-개발 중인 현재 폴더를 editable 설치하면 어느 Git 저장소에서든 `poom` 명령을 쓸 수 있다.
+개발 중에는 editable 설치, 운영에는 버전 고정 휠 설치를 권장한다.
 
 ```powershell
 python -m pip install -e D:\Projects\Poom
 poom --help
+
+# 운영/복구: 원하는 버전의 고정 휠 설치
+python -m pip install --force-reinstall --no-deps D:\Projects\Poom\dist\poom_local-0.4.0-py3-none-any.whl
 ```
 
 제거:
@@ -46,6 +50,9 @@ poom classify abstract.txt --labels include,exclude
 poom classify abstract.txt --labels include,exclude --bias recall --threshold 0.85
 poom test
 poom stats
+poom route extract report.txt --schema report.schema.json
+poom feedback --last --worker extract --outcome accept
+poom audit --days 30
 ```
 
 `bench --fewshot` 은 few-shot 프롬프트 변형을 같은 방식으로 계측한다.
@@ -77,13 +84,31 @@ few-shot 2개를 사용하고, 실패 시 2차에서 워커별 교정 지시를 
 `poom test`는 현재 결과를 `~/.poom/test-last.json`과 비교한다. 워커 통과율이 90% 미만이거나
 직전 실행 대비 10%p 이상 하락하면 exit 1이다. commit은 문구 전체 일치 대신 허용 가능한
 Conventional Commit type과 필수 의미 키워드를 검사하고, extract/classify는 기대값과 정확히 비교한다.
+모든 게이트를 통과한 실행만 `test-last.json`으로 승격된다. 실패 실행은
+`test-candidate.json`과 `~/.poom/test-runs/` 이력에 남아 기준선을 덮어쓰지 않는다.
 
 ## Phase 3 관측
 
-각 워커 호출은 기본적으로 `~/.poom/log.jsonl`에 기록된다. 로그 필드는 타임스탬프, 워커,
-입력 바이트, 시도 횟수, 최종 코드, 지연뿐이며 원문·프롬프트·모델 응답은 기록하지 않는다.
-`POOM_LOG`로 위치를 바꿀 수 있다. `poom stats --days 7`은 워커별 성공률, 평균 지연,
-재시도 분포를 출력한다.
+각 워커 호출은 기본적으로 `~/.poom/log.jsonl`에 기록된다. v2 로그에는 event ID, Poom/Ollama/
+모델 버전·digest, 정적 프롬프트/스키마 hash, 토큰 수, context, failure mode가 추가된다.
+원문·완성 프롬프트·모델 응답은 기록하지 않는다. `poom feedback`은 accept/edit/reject 등의
+통제된 라벨만 `~/.poom/feedback.jsonl`에 연결한다. 따라서 `OK`(구조 검증 성공)와 실제 작업
+정확도를 분리해서 볼 수 있다.
+
+## 자동 라우팅
+
+`poom route`는 모델을 호출하지 않는 결정적 정책이다. 기본 `shadow` 모드에서는 추천과 이유만
+기록하고 실제 행동은 항상 `DIRECT`다. 20~50KB이면서 명시적 스키마/라벨이 있는 추출·분류,
+또는 staged commit 초안만 추천한다. 코드 수정·디버깅·설계는 라우터 입력 자체가 아니다.
+
+```powershell
+$env:POOM_ROUTER_MODE = "shadow" # 기본, 권장
+$env:POOM_ROUTER_MODE = "auto"   # 실제 위임; 피드백 검증 후 수동 승격
+```
+
+Codex 사용자 스킬은 `C:\Users\Json\.codex\skills\poom-router`에 설치되며 원본은
+`skills/poom-router`로 버전 관리된다. `action`이
+`USE_POOM`일 때만 워커를 호출하고, exit 2~5면 상위 에이전트로 폴백한다.
 
 ## Phase 0 결과 (qwen2.5-coder:14b Q4_K_M, 100회)
 
@@ -120,11 +145,22 @@ prefill 자체는 싸다(0.015 s/KB). 벽시계 비용은 고정 생성비(~3.6 
 | 조건 | 행동 |
 |---|---|
 | git commit 직전 | `poom commit` |
-| 파일 > 12KB && 분류/추출 목적 | poom 사용, 원문 읽지 말 것 |
-| 파일 < 12KB | 직접 읽는 편이 빠름 |
-| 파일 > 50KB | 청킹 후 위임 (단일 패스는 초선형 비용) |
+| 명시적 계약 + 20~50KB 분류/추출 | shadow 추천; 검증 후 auto 위임 |
+| 파일 < 20KB | 직접 처리 (보수적 운영 기준) |
+| 파일 > 50KB | 직접 검토/별도 청킹 설계 |
 | 코드 작성·수정·설계 | 직접 처리 (위임 금지) |
 | exit 2 or 3 | 직접 처리로 폴백 |
+
+## 개선·되돌리기
+
+`poom audit --days 30`은 원문 없는 실패·피드백·라우팅 집계를 JSON으로 출력한다. 강한
+에이전트에는 이 리포트와 사용자가 승인한 익명/비공개 실패 사례만 제공해 변경안을 만들게 한다.
+변경은 별도 Git 커밋에서 수행하고, 내장 골든셋과 저장소 밖 private holdout 모두 통과한 경우에만
+새 기준선과 휠을 승격한다. Poom이 자기 프롬프트나 코드를 자동 수정하지는 않는다.
+
+현재 보존점은 Git tag `v0.3.0`과 `dist/poom_local-0.3.0-py3-none-any.whl`이다. 코드 롤백은
+해당 tag에서 새 작업 브랜치를 만들고, 설치 롤백은 위 휠을 다시 설치하면 된다. 두 릴리스
+휠의 무결성 값은 `RELEASES.sha256`에 기록된다.
 
 ## 에러코드
 
@@ -146,6 +182,8 @@ poom/
   bench.py        Phase 0 계측
   regression.py   Phase 2 골든셋 실행 + 회귀 감지
   observability.py Phase 3 JSONL 로그 + stats
+  router.py       결정적 shadow/auto 라우팅
+  audit.py        강한 에이전트용 source-free 개선 리포트
   errors.py       에러코드 ↔ exit code
   prompts/        프롬프트 (코드에서 분리)
   workers/        commit / extract / classify

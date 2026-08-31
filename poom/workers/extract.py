@@ -72,6 +72,9 @@ def run(path, schema_path, model=None):
         source = read_source(path)
         state["input_size"] = len(source.encode("utf-8", errors="replace"))
         schema = read_schema(schema_path)
+        state["prompt_hash"] = runner.prompt_fingerprint(
+            "extract.txt", "extract_fewshot.txt", "extract_correction.txt")
+        state["schema_hash"] = observability.fingerprint(schema)
         schema_text = json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
 
         def build_prompt(text, extra):
@@ -83,10 +86,11 @@ def run(path, schema_path, model=None):
 
         fewshot = runner.load_prompt("extract_fewshot.txt")
         correction = runner.load_prompt("extract_correction.txt")
-        return runner.run_with_retries(
+        result = runner.run_with_retries(
             build_prompt, schema, validate, source, fewshot, correction,
             merge=lambda parts: _merge_values(parts, schema),
             validate_chunk=lambda obj, chunk: validators.extract_errors(obj, schema, chunk),
             model=model, num_predict=512, state=state)
+        return result
 
     return observability.invoke("extract", state, operation)

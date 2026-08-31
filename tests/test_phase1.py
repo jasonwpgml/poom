@@ -50,8 +50,9 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("{{FEWSHOT}}", prompt)
         self.assertEqual(1, prompt.count("\nSHOT\n"))
 
+    @mock.patch("poom.runner.runtime_metadata", return_value={"model": "test"})
     @mock.patch("poom.runner.call")
-    def test_retry_changes_prompt(self, call):
+    def test_retry_changes_prompt(self, call, _metadata):
         call.side_effect = [
             runner.Result(obj={"message": "x", "confidence": 0.9}, parse_ok=True),
             runner.Result(obj={"message": "valid message", "confidence": 0.9}, parse_ok=True),
@@ -71,6 +72,11 @@ class RunnerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             runner.run_with_retries(lambda source, extra: source, {}, lambda obj: [],
                                     "source", "", "correction")
+
+    def test_context_overflow_fails_closed(self):
+        with mock.patch.object(runner, "MAX_CTX", 4096):
+            with self.assertRaises(SchemaFail):
+                runner.auto_num_ctx("x" * (4096 * 4))
 
 
 class MergeTest(unittest.TestCase):

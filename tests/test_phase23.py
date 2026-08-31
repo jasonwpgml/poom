@@ -7,7 +7,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 from unittest import mock
 
-from poom import observability, regression
+from poom import audit, observability, regression, router
 
 
 class GoldenSetTest(unittest.TestCase):
@@ -41,6 +41,35 @@ class GoldenSetTest(unittest.TestCase):
             code = regression.run(only="commit", save=False, gate=0)
         self.assertEqual(1, code)
 
+    @mock.patch("poom.regression._load_previous",
+                return_value={"rates": {"commit": 100.0}})
+    @mock.patch("poom.regression._save")
+    @mock.patch("poom.regression._run_case")
+    @mock.patch("poom.regression._load_cases")
+    def test_failed_run_never_overwrites_baseline(self, load_cases, run_case,
+                                                  save, _previous):
+        load_cases.return_value = [{"id": "case-%02d" % i} for i in range(20)]
+        run_case.side_effect = [(i < 18, 1) for i in range(20)]
+        with redirect_stdout(StringIO()), tempfile.TemporaryDirectory() as directory:
+            baseline = os.path.join(directory, "test-last.json")
+            code = regression.run(only="commit", gate=0, last_path=baseline)
+        self.assertEqual(1, code)
+        saved_paths = [call.args[0] for call in save.call_args_list]
+        self.assertNotIn(baseline, saved_paths)
+        self.assertTrue(any(path.endswith("test-candidate.json") for path in saved_paths))
+
+    @mock.patch("poom.regression._load_previous", return_value={"rates": {}})
+    @mock.patch("poom.regression._save")
+    @mock.patch("poom.regression._run_case", return_value=(True, 1))
+    @mock.patch("poom.regression._load_cases")
+    def test_passing_run_promotes_baseline(self, load_cases, _run_case, save, _previous):
+        load_cases.return_value = [{"id": "case-%02d" % i} for i in range(20)]
+        with redirect_stdout(StringIO()), tempfile.TemporaryDirectory() as directory:
+            baseline = os.path.join(directory, "test-last.json")
+            code = regression.run(only="commit", gate=90, last_path=baseline)
+        self.assertEqual(0, code)
+        self.assertIn(baseline, [call.args[0] for call in save.call_args_list])
+
 
 class ObservabilityTest(unittest.TestCase):
     def test_record_contains_metrics_only(self):
@@ -50,10 +79,19 @@ class ObservabilityTest(unittest.TestCase):
                 observability.record("extract", 123, 2, "OK", 45.6, path=path)
             with open(path, encoding="utf-8") as fh:
                 row = json.loads(fh.readline())
-            self.assertEqual(
-                {"timestamp", "worker", "input_size", "attempts", "code", "latency_ms"},
-                set(row))
+            self.assertTrue({"schema_version", "timestamp", "event_id", "poom_version",
+                             "worker", "input_size", "attempts", "code",
+                             "latency_ms"}.issubset(row))
+            self.assertTrue({"source", "prompt", "output", "raw"}.isdisjoint(row))
             self.assertEqual(123, row["input_size"])
+
+    def test_feedback_uses_controlled_metadata_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "feedback.jsonl")
+            row = observability.add_feedback("event-1", "reject", "wrong_label",
+                                             worker="classify", path=path)
+            self.assertEqual("reject", row["outcome"])
+            self.assertTrue({"source", "output", "comment"}.isdisjoint(row))
 
     def test_recent_filter_and_summary(self):
         now = dt.datetime(2026, 8, 26, tzinfo=dt.timezone.utc)
@@ -76,6 +114,39 @@ class ObservabilityTest(unittest.TestCase):
                                      "worker": "commit"}) + "\n")
                 fh.write("not json\n")
             self.assertEqual(1, len(observability.load_recent(7, path=path, now=now)))
+
+
+class RouterAuditTest(unittest.TestCase):
+    def test_shadow_recommends_but_does_not_act(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = os.path.join(directory, "source.txt")
+            schema = os.path.join(directory, "schema.json")
+            with open(source, "wb") as fh:
+                fh.write(b"x" * (25 * 1024))
+            with open(schema, "w", encoding="utf-8") as fh:
+                json.dump({"type": "object"}, fh)
+            row = router.decide("extract", source, schema=schema,
+                                mode="shadow", log_path=os.path.join(directory, "route.jsonl"))
+        self.assertEqual("USE_POOM", row["recommended"])
+        self.assertEqual("DIRECT", row["action"])
+
+    def test_router_fails_closed_outside_validated_band(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = os.path.join(directory, "source.txt")
+            with open(source, "wb") as fh:
+                fh.write(b"x" * 1024)
+            row = router.decide("classify", source, labels="a,b", mode="auto",
+                                log_path=os.path.join(directory, "route.jsonl"))
+        self.assertEqual("DIRECT", row["action"])
+
+    def test_audit_contains_aggregates_not_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = audit.build(log=os.path.join(directory, "missing-log"),
+                                 feedback=os.path.join(directory, "missing-feedback"),
+                                 router_log=os.path.join(directory, "missing-router"))
+        text = json.dumps(report)
+        self.assertNotIn('"source"', text)
+        self.assertEqual(0, report["calls"]["total"])
 
 
 if __name__ == "__main__":

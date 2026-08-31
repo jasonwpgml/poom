@@ -5,6 +5,7 @@ No loops, no tool calls, no planning. Retries change something each time.
 """
 
 import json
+import hashlib
 import os
 import re
 import time
@@ -23,6 +24,7 @@ TIMEOUT = float(os.environ.get("POOM_TIMEOUT", "600"))
 MAX_CTX = int(os.environ.get("POOM_MAX_CTX", "32768"))
 MIN_CTX = 4096
 PROMPTS_DIR = os.path.join(os.path.dirname(__file__), "prompts")
+_RUNTIME_CACHE = {}
 
 
 def load_prompt(name, **fields):
@@ -36,6 +38,15 @@ def load_prompt(name, **fields):
                   lambda match: values.get(match.group(1), match.group(0)), text)
 
 
+def prompt_fingerprint(*names):
+    """Hash static prompt assets without ever hashing user source text."""
+    digest = hashlib.sha256()
+    for name in names:
+        with open(os.path.join(PROMPTS_DIR, name), "rb") as fh:
+            digest.update(name.encode("utf-8") + b"\0" + fh.read() + b"\0")
+    return digest.hexdigest()
+
+
 def est_tokens(text):
     """Cheap upper-ish estimate. Good enough to size the context window."""
     return max(1, int(len(text) / 3.2))
@@ -43,6 +54,9 @@ def est_tokens(text):
 
 def auto_num_ctx(prompt, reserve=768):
     need = est_tokens(prompt) + reserve
+    if need > MAX_CTX:
+        raise SchemaFail("prompt requires %d tokens; POOM_MAX_CTX is %d" %
+                         (need, MAX_CTX))
     ctx = MIN_CTX
     while ctx < need and ctx < MAX_CTX:
         ctx *= 2
@@ -61,7 +75,12 @@ class Result(object):
 
 
 def call(prompt, schema, model=None, num_ctx=None, num_predict=256, seed=0):
-    """One call. Raises OllamaDown; never raises on bad model output."""
+    """One call. Fails closed on transport/context errors, not bad model JSON."""
+    required_ctx = est_tokens(prompt) + 768
+    selected_ctx = num_ctx or auto_num_ctx(prompt)
+    if selected_ctx < required_ctx:
+        raise SchemaFail("num_ctx %d is below estimated requirement %d" %
+                         (selected_ctx, required_ctx))
     body = {
         "model": model or MODEL,
         "prompt": prompt,
@@ -73,7 +92,7 @@ def call(prompt, schema, model=None, num_ctx=None, num_predict=256, seed=0):
             "top_p": 1,
             "seed": seed,
             "num_predict": num_predict,
-            "num_ctx": num_ctx or auto_num_ctx(prompt),
+            "num_ctx": selected_ctx,
         },
     }
     started = time.perf_counter()
@@ -121,6 +140,43 @@ def health():
         raise OllamaDown("%s: %s" % (type(exc).__name__, exc))
 
 
+def runtime_metadata(model=None):
+    """Best-effort, process-cached Ollama/model identity for reproducibility."""
+    selected = model or MODEL
+    if selected in _RUNTIME_CACHE:
+        return dict(_RUNTIME_CACHE[selected])
+    metadata = {"model": selected}
+    try:
+        tags = requests.get(HOST + "/api/tags", timeout=10)
+        tags.raise_for_status()
+        for item in tags.json().get("models", []):
+            if isinstance(item, dict) and item.get("name") == selected:
+                if isinstance(item.get("digest"), str):
+                    metadata["model_digest"] = item["digest"]
+                break
+        version = requests.get(HOST + "/api/version", timeout=10)
+        version.raise_for_status()
+        value = version.json().get("version")
+        if isinstance(value, str):
+            metadata["ollama_version"] = value
+    except (requests.exceptions.RequestException, ValueError, TypeError, AttributeError):
+        pass
+    _RUNTIME_CACHE[selected] = dict(metadata)
+    return metadata
+
+
+def _observe_result(state, result):
+    state["prompt_tokens"] = state.get("prompt_tokens", 0) + int(result.prompt_tokens or 0)
+    state["gen_tokens"] = state.get("gen_tokens", 0) + int(result.gen_tokens or 0)
+    state["num_ctx"] = max(state.get("num_ctx", 0), int(result.num_ctx or 0))
+
+
+def _failure(state, mode):
+    modes = state.setdefault("failure_modes", [])
+    if mode not in modes:
+        modes.append(mode)
+
+
 def halves(text):
     """Split at the nearest line boundary to the midpoint (attempt-3 chunking)."""
     mid = len(text) // 2
@@ -152,18 +208,23 @@ def run_with_retries(build_prompt, schema, validate, source, fewshot,
     last = "no attempt ran"
     state = state if state is not None else {}
     state["attempts"] = 0
+    state.update(runtime_metadata(model))
+    state.setdefault("failure_modes", [])
 
     # attempt 1 + 2
     for extra in (fewshot, fewshot + "\n" + correction):
         attempts += 1
         state["attempts"] = attempts
         res = call(build_prompt(source, extra), schema, model=model, num_predict=num_predict)
+        _observe_result(state, res)
         if res.parse_ok:
             errs = validate(res.obj)
             if not errs:
                 return res.obj, attempts
+            _failure(state, "validation_fail")
             last = "; ".join(errs)
         else:
+            _failure(state, "parse_fail")
             last = "response was not valid JSON"
 
     # attempt 3: chunk and merge
@@ -174,15 +235,19 @@ def run_with_retries(build_prompt, schema, validate, source, fewshot,
         for chunk in halves(source):
             res = call(build_prompt(chunk, fewshot + "\n" + correction), schema, model=model,
                        num_predict=num_predict)
+            _observe_result(state, res)
             if not res.parse_ok:
+                _failure(state, "chunk_parse_fail")
                 raise SchemaFail("chunked attempt produced non-JSON")
             errs = validate_chunk(res.obj, chunk)
             if errs:
+                _failure(state, "chunk_validation_fail")
                 raise SchemaFail("chunked attempt failed validation: " + "; ".join(errs))
             parts.append(res.obj)
         try:
             merged = merge(parts)
         except (TypeError, ValueError) as exc:
+            _failure(state, "merge_fail")
             raise SchemaFail("chunk merge failed: %s" % exc)
         errs = validate(merged)
         if not errs:

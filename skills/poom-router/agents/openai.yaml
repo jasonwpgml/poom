@@ -1,0 +1,4 @@
+interface:
+  display_name: "Poom Router"
+  short_description: "Route bounded repetitive tasks to local Poom workers"
+  default_prompt: "Use $poom-router to decide whether this bounded task should use Poom, respecting shadow or auto mode and falling back safely."

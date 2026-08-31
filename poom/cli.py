@@ -5,7 +5,7 @@ import json
 import sys
 
 from poom import runner
-from poom.errors import PoomError
+from poom.errors import NoInput, PoomError, SchemaFail
 
 
 def _add_bench(sub):
@@ -52,12 +52,45 @@ def _add_test(sub):
     p.add_argument("--golden-root", default=None)
     p.add_argument("--last", default=None, help="previous/current result JSON path")
     p.add_argument("--no-save", action="store_true")
+    p.add_argument("--runs-dir", default=None, help="immutable run history directory")
 
 
 def _add_stats(sub):
     p = sub.add_parser("stats", help="summarize recent source-free call logs")
     p.add_argument("--days", type=int, default=7)
     p.add_argument("--log", default=None, help="override POOM_LOG")
+    p.add_argument("--feedback", default=None, help="override POOM_FEEDBACK")
+
+
+def _add_feedback(sub):
+    from poom import observability
+    p = sub.add_parser("feedback", help="label a logged result without storing source")
+    target = p.add_mutually_exclusive_group(required=True)
+    target.add_argument("--event", help="event_id from the v2 call log")
+    target.add_argument("--last", action="store_true", help="use the latest matching call")
+    p.add_argument("--worker", choices=("commit", "extract", "classify"))
+    p.add_argument("--outcome", required=True, choices=observability.FEEDBACK_OUTCOMES)
+    p.add_argument("--reason", choices=observability.FEEDBACK_REASONS)
+    p.add_argument("--log", default=None)
+    p.add_argument("--feedback-log", default=None)
+
+
+def _add_route(sub):
+    p = sub.add_parser("route", help="source-free deterministic delegation decision")
+    p.add_argument("task", choices=("commit", "extract", "classify"))
+    p.add_argument("path", nargs="?")
+    p.add_argument("--schema", default=None)
+    p.add_argument("--labels", default=None)
+    p.add_argument("--mode", choices=("off", "shadow", "auto"), default=None)
+    p.add_argument("--router-log", default=None)
+
+
+def _add_audit(sub):
+    p = sub.add_parser("audit", help="emit a source-free improvement report as JSON")
+    p.add_argument("--days", type=int, default=30)
+    p.add_argument("--log", default=None)
+    p.add_argument("--feedback", default=None)
+    p.add_argument("--router-log", default=None)
 
 
 def build_parser():
@@ -71,6 +104,9 @@ def build_parser():
     _add_classify(sub)
     _add_test(sub)
     _add_stats(sub)
+    _add_feedback(sub)
+    _add_route(sub)
+    _add_audit(sub)
     return ap
 
 
@@ -113,13 +149,45 @@ def main(argv=None):
             from poom import regression
             return regression.run(root=args.golden_root, last_path=args.last,
                                   gate=args.gate, model=args.model, only=args.worker,
-                                  save=not args.no_save)
+                                  save=not args.no_save, runs_dir=args.runs_dir)
 
         if args.cmd == "stats":
             from poom import observability
             if args.days <= 0:
                 raise PoomError("days must be positive")
-            return observability.stats(days=args.days, path=args.log)
+            return observability.stats(days=args.days, path=args.log,
+                                       feedback=args.feedback)
+
+        if args.cmd == "feedback":
+            from poom import observability
+            event_id, worker = args.event, args.worker
+            if args.last:
+                row = observability.latest_event(worker=worker, path=args.log)
+                if row is None:
+                    raise NoInput("no matching v2 event found")
+                event_id, worker = row["event_id"], row.get("worker")
+            else:
+                row = observability.find_event(event_id, path=args.log)
+                if row is None:
+                    raise NoInput("event_id not found in the call log")
+                worker = row.get("worker")
+            result = observability.add_feedback(
+                event_id, args.outcome, args.reason, worker=worker,
+                path=args.feedback_log)
+            print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+            return 0
+
+        if args.cmd == "route":
+            from poom import router
+            return router.print_decision(task=args.task, path=args.path,
+                                         schema=args.schema, labels=args.labels,
+                                         mode=args.mode, log_path=args.router_log)
+
+        if args.cmd == "audit":
+            from poom import audit
+            if args.days <= 0:
+                raise SchemaFail("days must be positive")
+            return audit.run(args.days, args.log, args.feedback, args.router_log)
     except PoomError as exc:
         return _error(exc)
 

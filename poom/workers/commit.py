@@ -62,12 +62,16 @@ def run(source=None, cwd=None, model=None):
         if not text or not text.strip():
             raise NoInput("no staged changes")
         state["input_size"] = len(text.encode("utf-8", errors="replace"))
+        state["prompt_hash"] = runner.prompt_fingerprint(
+            "commit.txt", "commit_fewshot.txt", "commit_correction.txt")
+        state["schema_hash"] = observability.fingerprint(SCHEMA)
         fewshot = runner.load_prompt("commit_fewshot.txt")
         correction = runner.load_prompt("commit_correction.txt")
         obj, attempts = runner.run_with_retries(
             _prompt, SCHEMA, _validate, text, fewshot, correction,
             merge=_merge, model=model, num_predict=128, state=state)
         obj["message"] = obj["message"].strip()
+        state["confidence"] = obj["confidence"]
         if obj["confidence"] < 0.6:
             raise Escalate("commit summary confidence below 0.60")
         return obj, attempts

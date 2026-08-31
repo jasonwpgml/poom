@@ -37,6 +37,11 @@ def run(path, labels, bias=None, threshold=None, model=None):
         source = read_source(path)
         state["input_size"] = len(source.encode("utf-8", errors="replace"))
         normalized = normalize_labels(labels)
+        state["prompt_hash"] = runner.prompt_fingerprint(
+            "classify.txt", "classify_fewshot.txt", "classify_correction.txt",
+            "classify_recall.txt")
+        state["schema_hash"] = observability.fingerprint(SCHEMA)
+        state["labels_hash"] = observability.fingerprint(normalized)
         recall = bias == "recall"
         if bias not in (None, "recall"):
             raise SchemaFail("unsupported classification bias")
@@ -86,6 +91,7 @@ def run(path, labels, bias=None, threshold=None, model=None):
             build_prompt, SCHEMA, validate, source, fewshot, correction,
             merge=merge, model=model, num_predict=96, state=state)
         obj["label"] = lookup[obj["label"].strip().casefold()]
+        state["confidence"] = obj["confidence"]
 
         if recall:
             if obj["label"] != normalized[0] and obj["confidence"] < cutoff:

@@ -90,7 +90,8 @@ def _save(path, data):
         raise
 
 
-def run(root=None, last_path=None, gate=90.0, model=None, only=None, save=True):
+def run(root=None, last_path=None, gate=90.0, model=None, only=None, save=True,
+        runs_dir=None):
     root = root or GOLDEN_ROOT
     model = model or runner.MODEL
     selected = (only,) if only else WORKERS
@@ -140,15 +141,30 @@ def run(root=None, last_path=None, gate=90.0, model=None, only=None, save=True):
 
     rates = dict(previous_rates)
     rates.update({worker: results[worker]["rate"] for worker in selected})
-    output = {"model": model, "rates": rates,
-              "workers": results, "regressions": regressions}
-    if save:
-        _save(last_path, output)
-        print("result: %s" % last_path)
-
     below_gate = [worker for worker in selected if results[worker]["rate"] < gate]
+    passed = not regressions and not below_gate
+    timestamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    output = {"timestamp": timestamp, "model": model, "gate": gate,
+              "passed": passed, "rates": rates, "workers": results,
+              "regressions": regressions, "below_gate": below_gate}
+    if save:
+        runs_dir = runs_dir or os.path.join(os.path.dirname(last_path), "test-runs")
+        history_name = (timestamp.replace(":", "").replace("-", "") +
+                        "-%d.json" % time.time_ns())
+        history_path = os.path.join(runs_dir, history_name)
+        _save(history_path, output)
+        print("history: %s" % history_path)
+        if passed:
+            _save(last_path, output)
+            print("baseline promoted: %s" % last_path)
+        else:
+            candidate_path = os.path.join(os.path.dirname(last_path),
+                                          "test-candidate.json")
+            _save(candidate_path, output)
+            print("baseline unchanged; failed candidate: %s" % candidate_path)
+
     if regressions:
         print("regression: >=10%%p drop in %s" % ", ".join(regressions))
     if below_gate:
         print("gate: below %.0f%% in %s" % (gate, ", ".join(below_gate)))
-    return 1 if regressions or below_gate else 0
+    return 0 if passed else 1

@@ -1,22 +1,48 @@
-"""Source-free JSONL call logging and seven-day aggregate statistics."""
+"""Source-free JSONL telemetry, explicit feedback, and aggregate statistics."""
 
 import datetime as dt
+import hashlib
 import json
 import os
 import statistics
 import threading
 import time
+import uuid
 
+from poom import __version__
 from poom.errors import OK, PoomError, SCHEMA_FAIL
 
 
 _LOCK = threading.Lock()
+_STATE_FIELDS = (
+    "model", "model_digest", "ollama_version", "prompt_hash", "schema_hash",
+    "labels_hash", "prompt_tokens", "gen_tokens", "num_ctx", "confidence",
+    "failure_modes",
+)
+FEEDBACK_OUTCOMES = ("accept", "edit", "reject", "correct", "incorrect", "fallback")
+FEEDBACK_REASONS = (
+    "wrong_label", "missing_field", "wrong_field", "bad_summary",
+    "low_confidence", "other",
+)
+
+
+def now_iso():
+    return dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def fingerprint(value):
+    """Stable SHA-256 for configuration only; never pass source text here."""
+    if not isinstance(value, str):
+        value = json.dumps(value, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"))
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def invoke(worker, state, operation):
     """Run a worker operation and record exactly one source-free invocation row."""
     started = time.perf_counter()
     code = OK
+    state.setdefault("event_id", str(uuid.uuid4()))
     try:
         return operation()
     except PoomError as exc:
@@ -28,34 +54,58 @@ def invoke(worker, state, operation):
     finally:
         record(worker=worker, input_size=state.get("input_size", 0),
                attempts=state.get("attempts", 0), code=code,
-               latency_ms=(time.perf_counter() - started) * 1000.0)
+               latency_ms=(time.perf_counter() - started) * 1000.0,
+               state=state)
+
+
+def data_dir():
+    return os.environ.get("POOM_DATA_DIR",
+                          os.path.join(os.path.expanduser("~"), ".poom"))
 
 
 def log_path():
-    return os.environ.get(
-        "POOM_LOG", os.path.join(os.path.expanduser("~"), ".poom", "log.jsonl"))
+    return os.environ.get("POOM_LOG", os.path.join(data_dir(), "log.jsonl"))
 
 
-def record(worker, input_size, attempts, code, latency_ms, path=None):
-    """Append metrics only. Logging failure must never fail the worker."""
+def feedback_path():
+    return os.environ.get("POOM_FEEDBACK", os.path.join(data_dir(), "feedback.jsonl"))
+
+
+def router_log_path():
+    return os.environ.get("POOM_ROUTER_LOG", os.path.join(data_dir(), "router.jsonl"))
+
+
+def _append_jsonl(target, row):
+    parent = os.path.dirname(os.path.abspath(target))
+    os.makedirs(parent, exist_ok=True)
+    line = json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n"
+    with _LOCK:
+        with open(target, "a", encoding="utf-8") as fh:
+            fh.write(line)
+
+
+def record(worker, input_size, attempts, code, latency_ms, path=None, state=None):
+    """Append allow-listed metrics only. Logging failure never fails the worker."""
     if os.environ.get("POOM_DISABLE_LOG") == "1":
         return
+    state = state or {}
     row = {
-        "timestamp": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
+        "schema_version": 2,
+        "timestamp": now_iso(),
+        "event_id": state.get("event_id", str(uuid.uuid4())),
+        "poom_version": __version__,
         "worker": worker,
         "input_size": max(0, int(input_size)),
         "attempts": max(0, int(attempts)),
         "code": code,
         "latency_ms": round(max(0.0, float(latency_ms)), 3),
     }
-    target = path or log_path()
+    for key in _STATE_FIELDS:
+        value = state.get(key)
+        if value is not None:
+            row[key] = value
     try:
-        parent = os.path.dirname(os.path.abspath(target))
-        os.makedirs(parent, exist_ok=True)
-        line = json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n"
-        with _LOCK:
-            with open(target, "a", encoding="utf-8") as fh:
-                fh.write(line)
+        _append_jsonl(path or log_path(), row)
     except (OSError, TypeError, ValueError):
         pass
 
@@ -69,47 +119,88 @@ def _parse_time(value):
         return None
 
 
-def load_recent(days=7, path=None, now=None):
-    target = path or log_path()
-    now = now or dt.datetime.now(dt.timezone.utc)
-    cutoff = now - dt.timedelta(days=days)
+def load_jsonl(path):
     rows = []
     try:
-        with open(target, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8") as fh:
             for line in fh:
                 try:
                     row = json.loads(line)
                 except ValueError:
                     continue
-                when = _parse_time(row.get("timestamp")) if isinstance(row, dict) else None
-                if when is not None and cutoff <= when <= now:
+                if isinstance(row, dict):
                     rows.append(row)
     except OSError:
-        return []
+        pass
     return rows
 
 
-def summarize(rows):
+def load_recent(days=7, path=None, now=None):
+    now = now or dt.datetime.now(dt.timezone.utc)
+    cutoff = now - dt.timedelta(days=days)
+    rows = []
+    for row in load_jsonl(path or log_path()):
+        when = _parse_time(row.get("timestamp"))
+        if when is not None and cutoff <= when <= now:
+            rows.append(row)
+    return rows
+
+
+def latest_event(worker=None, path=None):
+    for row in reversed(load_jsonl(path or log_path())):
+        if isinstance(row.get("event_id"), str) and (worker is None or row.get("worker") == worker):
+            return row
+    return None
+
+
+def find_event(event_id, path=None):
+    for row in reversed(load_jsonl(path or log_path())):
+        if row.get("event_id") == event_id:
+            return row
+    return None
+
+
+def add_feedback(event_id, outcome, reason=None, worker=None, path=None):
+    if outcome not in FEEDBACK_OUTCOMES:
+        raise ValueError("unsupported feedback outcome")
+    if reason is not None and reason not in FEEDBACK_REASONS:
+        raise ValueError("unsupported feedback reason")
+    row = {"timestamp": now_iso(), "event_id": event_id, "outcome": outcome}
+    if worker:
+        row["worker"] = worker
+    if reason:
+        row["reason"] = reason
+    _append_jsonl(path or feedback_path(), row)
+    return row
+
+
+def summarize(rows, feedback_rows=None):
     grouped = {}
+    feedback_by_event = {row.get("event_id"): row for row in (feedback_rows or [])}
     for row in rows:
         worker = row.get("worker")
-        if not isinstance(worker, str):
-            continue
-        grouped.setdefault(worker, []).append(row)
+        if isinstance(worker, str):
+            grouped.setdefault(worker, []).append(row)
     out = []
     for worker in sorted(grouped):
         items = grouped[worker]
         latencies = [float(item.get("latency_ms", 0)) for item in items]
         attempts = {}
+        outcomes = {}
         for item in items:
             key = str(item.get("attempts", 0))
             attempts[key] = attempts.get(key, 0) + 1
+            feedback = feedback_by_event.get(item.get("event_id"))
+            if feedback:
+                outcome = feedback.get("outcome", "unknown")
+                outcomes[outcome] = outcomes.get(outcome, 0) + 1
         out.append({
             "worker": worker,
             "calls": len(items),
             "success_rate": 100.0 * sum(item.get("code") == OK for item in items) / len(items),
             "latency_mean_ms": statistics.mean(latencies) if latencies else 0.0,
             "attempts": attempts,
+            "feedback": outcomes,
         })
     return out
 
@@ -127,12 +218,14 @@ def _table(headers, rows):
     return "\n".join(lines)
 
 
-def stats(days=7, path=None):
-    summary = summarize(load_recent(days=days, path=path))
+def stats(days=7, path=None, feedback=None):
+    summary = summarize(load_recent(days=days, path=path),
+                        load_jsonl(feedback or feedback_path()))
     print("poom stats - last %d days" % days)
-    print(_table(["worker", "calls", "success", "avg latency", "retries (attempts:count)"],
+    print(_table(["worker", "calls", "success", "avg latency", "attempts", "feedback"],
                  [[item["worker"], item["calls"], "%.1f%%" % item["success_rate"],
                    "%.0f ms" % item["latency_mean_ms"],
-                   ", ".join("%s:%s" % pair for pair in sorted(item["attempts"].items()))]
+                   ", ".join("%s:%s" % pair for pair in sorted(item["attempts"].items())),
+                   ", ".join("%s:%s" % pair for pair in sorted(item["feedback"].items())) or "-"]
                   for item in summary]))
     return 0
