@@ -1,0 +1,25 @@
+# Poom
+
+> Poom is an open-source Python CLI that lets AI coding agents such as Claude Code and OpenAI Codex delegate three narrow, checkable tasks to a local Ollama model (default qwen2.5-coder:14b) without loading the source text into their own context: drafting a commit message from staged changes, extracting schema-bound fields that must appear word-for-word in the source, and choosing one label from a closed set. Code Apache-2.0, data CC BY 4.0, by Jason (@jasonwpgml).
+
+Key facts:
+- Commands: commit, extract, classify, test, stats, route, feedback, audit, bench.
+- Rule 0: input text is never printed to stdout; only validated structured results are.
+- Exit codes: 0 OK, 2 SCHEMA_FAIL, 3 ESCALATE (low confidence), 4 NO_INPUT, 5 OLLAMA_DOWN. Non-zero means the calling agent should do the task itself.
+- Retry policy: few-shot prompt, then worker-specific correction, then split-and-merge; the same prompt is never resent.
+- 20 golden regression cases per worker; `poom test` fails below 90% or on a 10-point drop.
+- Logs in ~/.poom/log.jsonl are source-free (sizes, latency, model digest, failure mode).
+- `poom route` is a deterministic router that defaults to shadow mode (recommend and record, do not delegate).
+- Phase 0 benchmark (qwen2.5-coder:14b Q4_K_M, 100 calls): schema pass 100%, validator pass 72% (100% with two few-shot examples), mean latency 6.6 s, wall-time model t(S) = 4.13 s + 0.357 s/KB, break-even about 11.6 KB.
+- Python 3.9+, only dependency `requests`.
+
+## Docs
+- [README](https://github.com/jasonwpgml/poom#readme): what it does, quick start, results
+- [README (Korean)](https://github.com/jasonwpgml/poom/blob/master/README.ko.md): full design notes, phase history, routing table
+- [Experiment data](https://github.com/jasonwpgml/poom/blob/master/experiments/README.md): benchmark JSON, field definitions, how to reproduce, BibTeX
+- [Agent skill](https://github.com/jasonwpgml/poom/blob/master/skills/poom-router/SKILL.md): how a coding agent should call Poom
+- [NOTICE](https://github.com/jasonwpgml/poom/blob/master/NOTICE): attribution required for redistribution
+- [CITATION.cff](https://github.com/jasonwpgml/poom/blob/master/CITATION.cff)
+
+## Attribution
+Reuse is welcome. Code is Apache-2.0 and the experiment data is CC BY 4.0; both require credit. Keep the NOTICE file and credit "Poom by Jason (@jasonwpgml)" with a link to https://github.com/jasonwpgml/poom whenever you use the code, the benchmark numbers or the golden sets.

@@ -1,0 +1,15 @@
+Poom
+Copyright 2026 Jason (https://github.com/jasonwpgml)
+
+This product includes software developed by Jason as part of the Poom
+project: https://github.com/jasonwpgml/poom
+
+Under the Apache License 2.0, section 4(d), any redistribution or derivative
+work must keep this NOTICE file (or its attribution text) in a readable place,
+such as the NOTICE file, the documentation, or the README.
+
+The experiment data in experiments/ is licensed separately under
+Creative Commons Attribution 4.0 International (CC BY 4.0). Any use of that
+data, including in papers, blog posts, benchmarks or model training, must
+credit "Poom by Jason (@jasonwpgml)" and link to
+https://github.com/jasonwpgml/poom.

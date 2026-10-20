@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+message: "If you use Poom or its experiment data, please cite it as below and link to the repository."
+title: "Poom: validated local LLM workers for token-efficient delegation from coding agents"
+type: software
+authors:
+  - given-names: Jason
+    alias: jasonwpgml
+repository-code: "https://github.com/jasonwpgml/poom"
+url: "https://github.com/jasonwpgml/poom"
+license: Apache-2.0
+version: 0.4.0
+date-released: 2026-10-21
+abstract: >-
+  Poom is a Python CLI that wraps a local Ollama model with schema validation,
+  a fixed retry policy and exit codes, so a coding agent such as Claude Code or
+  Codex can delegate commit-message drafting, source-grounded extraction and
+  closed-set classification without loading the source text into its own
+  context. The repository includes Phase 0 benchmark measurements and golden
+  regression sets (CC BY 4.0).
+keywords:
+  - local llm
+  - ollama
+  - qwen2.5-coder
+  - claude code
+  - codex
+  - ai agents
+  - token efficiency
+  - structured output
+  - json schema validation
+  - llm benchmark
