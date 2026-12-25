@@ -10,13 +10,14 @@ Nothing here prints model input. Only metrics.
 """
 
 import json
+import math
 import os
 import random
 import statistics
 import time
 
 from poom import runner, validators
-from poom.errors import OllamaDown
+from poom.errors import OllamaDown, SchemaFail
 
 SCHEMA = {
     "type": "object",
@@ -197,6 +198,13 @@ def _table(headers, rows):
 def run(n=100, sizes_kb=DEFAULT_SIZES_KB, model=None, gate=90.0, out_path=None,
         fewshot=False):
     model = model or runner.MODEL
+    sizes_kb = tuple(sizes_kb)
+    # Checked before the first model call: each of these would otherwise crash
+    # in the report after the whole benchmark had already been paid for.
+    if n < 1:
+        raise SchemaFail("calls must be at least 1")
+    if not sizes_kb or any(kb < 1 for kb in sizes_kb):
+        raise SchemaFail("sizes must be one or more positive integers")
     try:
         installed = runner.health()
     except OllamaDown as exc:
@@ -288,7 +296,8 @@ def run(n=100, sizes_kb=DEFAULT_SIZES_KB, model=None, gate=90.0, out_path=None,
 
     out_path = out_path or os.path.join(
         os.path.expanduser("~"), ".poom", "bench-%d.json" % int(time.time()))
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    # abspath: a bare file name has an empty dirname, which makedirs rejects
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as fh:
         json.dump({
             "model": model, "host": runner.HOST, "n": n,
@@ -301,7 +310,8 @@ def run(n=100, sizes_kb=DEFAULT_SIZES_KB, model=None, gate=90.0, out_path=None,
             "prefill_curve": curve,
             "fit_wall": {"a_s": a_wall, "b_s_per_kb": b_wall},
             "fit_prefill": {"a_s": a_pre, "b_s_per_kb": b_pre},
-            "breakeven_kb": breakeven,
+            # inf (flat or single-point fit) is not representable in JSON
+            "breakeven_kb": breakeven if math.isfinite(breakeven) else None,
             "tokens_per_kb": tok_per_kb,
         }, fh, indent=2)
     print("raw results: %s" % out_path)

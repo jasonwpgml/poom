@@ -10,6 +10,7 @@ Two layers, kept separate on purpose:
 A worker without a code-decidable validator does not get built.
 """
 
+import math
 import re
 
 _TYPES = {
@@ -21,9 +22,29 @@ _TYPES = {
 }
 
 
+def _is_number(value):
+    """A JSON number: int or finite float. NaN/Infinity are not JSON values."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return not isinstance(value, float) or math.isfinite(value)
+
+
+def json_equal(left, right):
+    """JSON equality. Unlike Python's ==, true/false never equal 1/0."""
+    if isinstance(left, bool) or isinstance(right, bool):
+        return isinstance(left, bool) and isinstance(right, bool) and left == right
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(
+            json_equal(a, b) for a, b in zip(left, right))
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(
+            json_equal(left[key], right[key]) for key in left)
+    return left == right
+
+
 def _type_ok(value, want):
     if want == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
+        return _is_number(value)
     if want == "integer":
         return isinstance(value, int) and not isinstance(value, bool)
     if want == "boolean":
@@ -57,9 +78,10 @@ def schema_errors(value, schema, path="$"):
             errs.append("%s: expected %s, got %s" % (path, "/".join(wants), type(value).__name__))
             return errs
 
-    if "enum" in schema and value not in schema["enum"]:
+    if "enum" in schema and not any(json_equal(value, item)
+                                    for item in schema["enum"]):
         errs.append("%s: value not in enum" % path)
-    if "const" in schema and value != schema["const"]:
+    if "const" in schema and not json_equal(value, schema["const"]):
         errs.append("%s: does not match const" % path)
 
     if isinstance(value, str):
@@ -70,7 +92,7 @@ def schema_errors(value, schema, path="$"):
         if "pattern" in schema and re.search(schema["pattern"], value) is None:
             errs.append("%s: does not match pattern" % path)
 
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
+    if _is_number(value):
         if "minimum" in schema and value < schema["minimum"]:
             errs.append("%s: below minimum" % path)
         if "maximum" in schema and value > schema["maximum"]:
@@ -108,7 +130,7 @@ def schema_errors(value, schema, path="$"):
             errs.append("%s: more than maxItems" % path)
         if schema.get("uniqueItems") is True:
             for index, item in enumerate(value):
-                if item in value[:index]:
+                if any(json_equal(item, earlier) for earlier in value[:index]):
                     errs.append("%s: duplicate item" % path)
                     break
         if isinstance(schema.get("items"), (dict, bool)):
@@ -131,6 +153,9 @@ _SCHEMA_KEYWORDS = {
 }
 _SCHEMA_TYPES = {"object", "array", "string", "number", "integer",
                  "boolean", "null"}
+_COUNT_KEYWORDS = ("minLength", "maxLength", "minItems", "maxItems",
+                   "minProperties", "maxProperties")
+_BOUND_KEYWORDS = ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum")
 
 
 def schema_definition_errors(schema, path="$schema"):
@@ -145,8 +170,22 @@ def schema_definition_errors(schema, path="$schema"):
             errs.append("%s: unsupported keyword %r" % (path, keyword))
     want = schema.get("type")
     wants = want if isinstance(want, list) else [want] if want is not None else []
-    if any(item not in _SCHEMA_TYPES for item in wants):
+    if any(not isinstance(item, str) or item not in _SCHEMA_TYPES for item in wants):
         errs.append("%s: unsupported type" % path)
+    if "enum" in schema and not isinstance(schema["enum"], list):
+        errs.append("%s.enum: must be an array" % path)
+    # A mistyped constraint would either crash the validator after the model
+    # call or be silently skipped, so it is rejected up front instead.
+    for keyword in _COUNT_KEYWORDS:
+        if keyword in schema and not (
+                isinstance(schema[keyword], int)
+                and not isinstance(schema[keyword], bool) and schema[keyword] >= 0):
+            errs.append("%s.%s: must be a non-negative integer" % (path, keyword))
+    for keyword in _BOUND_KEYWORDS:
+        if keyword in schema and not _is_number(schema[keyword]):
+            errs.append("%s.%s: must be a finite number" % (path, keyword))
+    if "uniqueItems" in schema and not isinstance(schema["uniqueItems"], bool):
+        errs.append("%s.uniqueItems: must be a boolean" % path)
     props = schema.get("properties", {})
     if not isinstance(props, dict):
         errs.append("%s.properties: must be an object" % path)

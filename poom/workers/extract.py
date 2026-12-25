@@ -8,7 +8,8 @@ from poom.errors import NoInput, SchemaFail
 
 def read_source(path):
     try:
-        with open(path, encoding="utf-8") as fh:
+        # utf-8-sig: a leading BOM is an encoding marker, not document text.
+        with open(path, encoding="utf-8-sig") as fh:
             source = fh.read()
     except (OSError, UnicodeError):
         raise NoInput("unable to read input document")
@@ -19,13 +20,19 @@ def read_source(path):
 
 def read_schema(path):
     try:
-        with open(path, encoding="utf-8") as fh:
-            schema = json.load(fh)
-    except (OSError, UnicodeError, ValueError):
+        with open(path, encoding="utf-8-sig") as fh:
+            schema = runner.strict_loads(fh.read())
+        # Must survive the round trip to Ollama and to the config fingerprint:
+        # no lone surrogates, no out-of-range numbers.
+        json.dumps(schema, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (OSError, UnicodeError, ValueError, RecursionError):
         raise SchemaFail("schema file is not a valid JSON document")
     if not isinstance(schema, dict) or not schema:
         raise SchemaFail("schema must be a non-empty JSON object")
-    definition_errs = validators.schema_definition_errors(schema)
+    try:
+        definition_errs = validators.schema_definition_errors(schema)
+    except RecursionError:
+        raise SchemaFail("schema is nested too deeply")
     if definition_errs:
         raise SchemaFail("; ".join(definition_errs))
     return schema
@@ -50,13 +57,13 @@ def _merge_values(values, schema, path="$"):
         merged = []
         for value in present:
             for item in value:
-                if item not in merged:
+                if not any(validators.json_equal(item, seen) for seen in merged):
                     merged.append(item)
         return merged
     nonempty = [value for value in present if value != ""]
     unique = []
     for value in nonempty:
-        if value not in unique:
+        if not any(validators.json_equal(value, seen) for seen in unique):
             unique.append(value)
     if len(unique) == 1:
         return unique[0]

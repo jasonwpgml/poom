@@ -17,14 +17,15 @@ WORKERS = ("commit", "extract", "classify")
 def _load_cases(root, worker):
     path = os.path.join(root, worker, "cases.json")
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8-sig") as fh:
             cases = json.load(fh)
-    except (OSError, UnicodeError, ValueError):
+    except (OSError, UnicodeError, ValueError, RecursionError):
         raise SchemaFail("unable to load %s golden cases" % worker)
     if not isinstance(cases, list) or len(cases) != 20:
         raise SchemaFail("%s golden set must contain exactly 20 cases" % worker)
     ids = [case.get("id") for case in cases if isinstance(case, dict)]
-    if len(ids) != 20 or len(set(ids)) != 20 or not all(isinstance(item, str) for item in ids):
+    # str check first: set() of an unhashable id (list/object) would raise.
+    if len(ids) != 20 or not all(isinstance(item, str) for item in ids) or len(set(ids)) != 20:
         raise SchemaFail("%s golden cases require 20 unique string ids" % worker)
     return cases
 
@@ -67,10 +68,12 @@ def _run_case(worker, case, model):
 
 def _load_previous(path):
     try:
-        with open(path, encoding="utf-8") as fh:
+        # utf-8-sig: a BOM must not silently discard the baseline, which would
+        # turn every later run into "baseline" and hide regressions.
+        with open(path, encoding="utf-8-sig") as fh:
             data = json.load(fh)
         return data if isinstance(data, dict) else {}
-    except (OSError, ValueError, UnicodeError):
+    except (OSError, ValueError, UnicodeError, RecursionError):
         return {}
 
 
@@ -115,7 +118,7 @@ def run(root=None, last_path=None, gate=90.0, model=None, only=None, save=True,
                     code = "MISMATCH"
             except PoomError as exc:
                 passed, code = False, exc.code
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError, AttributeError):
                 passed, code = False, "INVALID_CASE"
             rows.append({"id": case["id"], "passed": passed, "code": code,
                          "attempts": attempts,

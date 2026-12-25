@@ -3,8 +3,10 @@
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import statistics
+import sys
 import threading
 import time
 import uuid
@@ -58,21 +60,54 @@ def invoke(worker, state, operation):
                state=state)
 
 
+def print_json(obj, **kwargs):
+    """Print JSON to stdout, escaping non-ASCII only when stdout cannot encode it.
+
+    A piped stdout on Windows uses the ANSI code page, where ensure_ascii=False
+    output of a validated result would otherwise die with UnicodeEncodeError.
+    """
+    text = json.dumps(obj, ensure_ascii=False, **kwargs)
+    encoding = getattr(sys.stdout, "encoding", None)
+    if encoding:
+        try:
+            text.encode(encoding)
+        except (UnicodeError, LookupError):
+            text = json.dumps(obj, ensure_ascii=True, **kwargs)
+    print(text)
+
+
+def _env(name, default):
+    """An environment variable that is set but empty counts as unset."""
+    return os.environ.get(name) or default
+
+
 def data_dir():
-    return os.environ.get("POOM_DATA_DIR",
-                          os.path.join(os.path.expanduser("~"), ".poom"))
+    return _env("POOM_DATA_DIR", os.path.join(os.path.expanduser("~"), ".poom"))
 
 
 def log_path():
-    return os.environ.get("POOM_LOG", os.path.join(data_dir(), "log.jsonl"))
+    return _env("POOM_LOG", os.path.join(data_dir(), "log.jsonl"))
 
 
 def feedback_path():
-    return os.environ.get("POOM_FEEDBACK", os.path.join(data_dir(), "feedback.jsonl"))
+    return _env("POOM_FEEDBACK", os.path.join(data_dir(), "feedback.jsonl"))
 
 
 def router_log_path():
-    return os.environ.get("POOM_ROUTER_LOG", os.path.join(data_dir(), "router.jsonl"))
+    return _env("POOM_ROUTER_LOG", os.path.join(data_dir(), "router.jsonl"))
+
+
+def _ends_mid_line(target):
+    """True when a non-empty file does not end with a line terminator."""
+    try:
+        with open(target, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() == 0:
+                return False
+            fh.seek(-1, os.SEEK_END)
+            return fh.read(1) not in (b"\n", b"\r")
+    except OSError:
+        return False
 
 
 def _append_jsonl(target, row):
@@ -80,6 +115,10 @@ def _append_jsonl(target, row):
     os.makedirs(parent, exist_ok=True)
     line = json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n"
     with _LOCK:
+        # A file whose last line lost its newline (hand edit, interrupted write)
+        # would otherwise fuse with this row and make both unreadable.
+        if _ends_mid_line(target):
+            line = "\n" + line
         with open(target, "a", encoding="utf-8") as fh:
             fh.write(line)
 
@@ -114,19 +153,30 @@ def _parse_time(value):
     if not isinstance(value, str):
         return None
     try:
-        return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        when = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+    if when.tzinfo is None:
+        # Poom only writes UTC; a zone-less stamp cannot be compared otherwise.
+        when = when.replace(tzinfo=dt.timezone.utc)
+    return when
 
 
 def load_jsonl(path):
+    """Read a JSONL file, skipping any line that is not a JSON object.
+
+    Lines are decoded one by one so a BOM, a stray non-UTF-8 byte, or one
+    corrupt line never hides the rest of the file.
+    """
     rows = []
     try:
-        with open(path, encoding="utf-8") as fh:
-            for line in fh:
+        with open(path, "rb") as fh:
+            for index, raw in enumerate(fh):
+                if index == 0 and raw.startswith(b"\xef\xbb\xbf"):
+                    raw = raw[3:]
                 try:
-                    row = json.loads(line)
-                except ValueError:
+                    row = json.loads(raw.decode("utf-8"))
+                except (ValueError, RecursionError):
                     continue
                 if isinstance(row, dict):
                     rows.append(row)
@@ -137,11 +187,20 @@ def load_jsonl(path):
 
 def load_recent(days=7, path=None, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
-    cutoff = now - dt.timedelta(days=days)
+    try:
+        cutoff = now - dt.timedelta(days=days)
+    except OverflowError:
+        cutoff = None  # window reaches past year 1: no lower bound
     rows = []
     for row in load_jsonl(path or log_path()):
         when = _parse_time(row.get("timestamp"))
-        if when is not None and cutoff <= when <= now:
+        if when is None:
+            continue
+        try:
+            recent = (cutoff is None or cutoff <= when) and when <= now
+        except OverflowError:
+            continue
+        if recent:
             rows.append(row)
     return rows
 
@@ -174,9 +233,18 @@ def add_feedback(event_id, outcome, reason=None, worker=None, path=None):
     return row
 
 
+def _finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return not isinstance(value, float) or math.isfinite(value)
+
+
 def summarize(rows, feedback_rows=None):
     grouped = {}
-    feedback_by_event = {row.get("event_id"): row for row in (feedback_rows or [])}
+    # Log files can be hand-edited: rows with the wrong value types are counted
+    # where possible and never crash the report.
+    feedback_by_event = {row["event_id"]: row for row in (feedback_rows or [])
+                         if isinstance(row.get("event_id"), str)}
     for row in rows:
         worker = row.get("worker")
         if isinstance(worker, str):
@@ -184,15 +252,19 @@ def summarize(rows, feedback_rows=None):
     out = []
     for worker in sorted(grouped):
         items = grouped[worker]
-        latencies = [float(item.get("latency_ms", 0)) for item in items]
+        latencies = [float(item.get("latency_ms", 0)) for item in items
+                     if _finite_number(item.get("latency_ms", 0))]
         attempts = {}
         outcomes = {}
         for item in items:
             key = str(item.get("attempts", 0))
             attempts[key] = attempts.get(key, 0) + 1
-            feedback = feedback_by_event.get(item.get("event_id"))
+            event_id = item.get("event_id")
+            feedback = feedback_by_event.get(event_id) if isinstance(event_id, str) else None
             if feedback:
                 outcome = feedback.get("outcome", "unknown")
+                if not isinstance(outcome, str):
+                    outcome = "unknown"
                 outcomes[outcome] = outcomes.get(outcome, 0) + 1
         out.append({
             "worker": worker,

@@ -6,6 +6,7 @@ No loops, no tool calls, no planning. Retries change something each time.
 
 import json
 import hashlib
+import math
 import os
 import re
 import time
@@ -14,14 +15,23 @@ import requests
 
 from poom.errors import OllamaDown, SchemaFail
 
-HOST = os.environ.get("POOM_HOST", "http://localhost:11434")
-MODEL = os.environ.get("POOM_MODEL", "qwen2.5-coder:14b")
-KEEP_ALIVE = os.environ.get("POOM_KEEP_ALIVE", "10m")
-TIMEOUT = float(os.environ.get("POOM_TIMEOUT", "600"))
+
+
+def _env(name, default):
+    """An environment variable that is set but empty counts as unset."""
+    return os.environ.get(name) or default
+
+
+# A trailing slash would produce "//api/generate", which Ollama redirects and
+# the redirect turns the POST into a GET.
+HOST = _env("POOM_HOST", "http://localhost:11434").rstrip("/")
+MODEL = _env("POOM_MODEL", "qwen2.5-coder:14b")
+KEEP_ALIVE = _env("POOM_KEEP_ALIVE", "10m")
+TIMEOUT = float(_env("POOM_TIMEOUT", "600"))
 
 # qwen2.5-coder:14b trains at 32k. Ollama defaults num_ctx to 4096, which would
 # silently truncate a 20KB input — the exact failure this tool must never have.
-MAX_CTX = int(os.environ.get("POOM_MAX_CTX", "32768"))
+MAX_CTX = int(_env("POOM_MAX_CTX", "32768"))
 MIN_CTX = 4096
 PROMPTS_DIR = os.path.join(os.path.dirname(__file__), "prompts")
 _RUNTIME_CACHE = {}
@@ -43,13 +53,22 @@ def prompt_fingerprint(*names):
     digest = hashlib.sha256()
     for name in names:
         with open(os.path.join(PROMPTS_DIR, name), "rb") as fh:
-            digest.update(name.encode("utf-8") + b"\0" + fh.read() + b"\0")
+            data = fh.read()
+        # load_prompt() reads with universal newlines, so a CRLF checkout sends
+        # the same prompt as an LF one and must hash the same.
+        data = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        digest.update(name.encode("utf-8") + b"\0" + data + b"\0")
     return digest.hexdigest()
 
 
 def est_tokens(text):
-    """Cheap upper-ish estimate. Good enough to size the context window."""
-    return max(1, int(len(text) / 3.2))
+    """Cheap upper-ish estimate. Good enough to size the context window.
+
+    Counted in UTF-8 bytes, not characters: 3.2 bytes/token was measured on
+    ASCII, and one Hangul or CJK character is about a token, not a third of one.
+    Counting characters would under-size num_ctx and silently truncate.
+    """
+    return max(1, int(len(text.encode("utf-8", errors="replace")) / 3.2))
 
 
 def auto_num_ctx(prompt, reserve=768):
@@ -72,6 +91,34 @@ class Result(object):
     def __init__(self, **kw):
         for slot in self.__slots__:
             setattr(self, slot, kw.get(slot))
+
+
+def _reject_constant(name):
+    raise ValueError("%s is not valid JSON" % name)
+
+
+def _finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("number out of range")
+    return value
+
+
+def strict_loads(text):
+    """json.loads that refuses NaN/Infinity, which Python would re-emit as
+    invalid JSON on stdout."""
+    return json.loads(text, parse_constant=_reject_constant,
+                      parse_float=_finite_float)
+
+
+def _metric(data, key):
+    """A numeric field of the Ollama reply; anything else counts as 0."""
+    value = data.get(key, 0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    if isinstance(value, float) and not math.isfinite(value):
+        return 0
+    return value
 
 
 def call(prompt, schema, model=None, num_ctx=None, num_predict=256, seed=0):
@@ -108,9 +155,9 @@ def call(prompt, schema, model=None, num_ctx=None, num_predict=256, seed=0):
 
     raw = data.get("response", "")
     try:
-        obj = json.loads(raw)
+        obj = strict_loads(raw)
         parse_ok = True
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         obj, parse_ok = None, False
 
     return Result(
@@ -118,10 +165,10 @@ def call(prompt, schema, model=None, num_ctx=None, num_predict=256, seed=0):
         obj=obj,
         parse_ok=parse_ok,
         wall_ms=wall_ms,
-        prefill_ms=data.get("prompt_eval_duration", 0) / 1e6,
-        gen_ms=data.get("eval_duration", 0) / 1e6,
-        prompt_tokens=data.get("prompt_eval_count", 0),
-        gen_tokens=data.get("eval_count", 0),
+        prefill_ms=_metric(data, "prompt_eval_duration") / 1e6,
+        gen_ms=_metric(data, "eval_duration") / 1e6,
+        prompt_tokens=_metric(data, "prompt_eval_count"),
+        gen_tokens=_metric(data, "eval_count"),
         num_ctx=body["options"]["num_ctx"],
     )
 

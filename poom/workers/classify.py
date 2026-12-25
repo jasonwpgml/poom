@@ -19,6 +19,12 @@ SCHEMA = {
 
 
 def normalize_labels(labels):
+    if isinstance(labels, str) or not all(isinstance(label, str) for label in labels):
+        raise SchemaFail("labels must be a list of strings")
+    try:
+        "".join(labels).encode("utf-8")
+    except UnicodeError:
+        raise SchemaFail("labels must be valid Unicode text")
     cleaned = [label.strip() for label in labels if label.strip()]
     folded = [label.casefold() for label in cleaned]
     if len(cleaned) < 2:

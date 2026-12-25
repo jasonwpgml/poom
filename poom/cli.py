@@ -1,10 +1,9 @@
 """Argument parsing and routing. No model logic here."""
 
 import argparse
-import json
 import sys
 
-from poom import runner
+from poom import observability, runner
 from poom.errors import NoInput, PoomError, SchemaFail
 
 
@@ -63,7 +62,6 @@ def _add_stats(sub):
 
 
 def _add_feedback(sub):
-    from poom import observability
     p = sub.add_parser("feedback", help="label a logged result without storing source")
     target = p.add_mutually_exclusive_group(required=True)
     target.add_argument("--event", help="event_id from the v2 call log")
@@ -111,7 +109,7 @@ def build_parser():
 
 
 def _error(exc):
-    print(json.dumps({"error": exc.code, "reason": exc.reason}, ensure_ascii=False))
+    observability.print_json({"error": exc.code, "reason": exc.reason})
     return exc.exit_code
 
 
@@ -121,20 +119,26 @@ def main(argv=None):
     try:
         if args.cmd == "bench":
             from poom import bench
-            sizes = tuple(int(s) for s in args.sizes.split(",") if s.strip())
+            try:
+                sizes = tuple(int(s) for s in args.sizes.split(",") if s.strip())
+            except ValueError:
+                raise SchemaFail("sizes must be comma-separated integers")
             return bench.run(n=args.calls, sizes_kb=sizes, model=args.model,
                              gate=args.gate, out_path=args.out, fewshot=args.fewshot)
 
         if args.cmd == "commit":
             from poom.workers import commit
             obj, _attempts = commit.run(model=args.model)
-            print(json.dumps(obj, ensure_ascii=False) if args.json else obj["message"])
+            if args.json:
+                observability.print_json(obj)
+            else:
+                print(obj["message"])
             return 0
 
         if args.cmd == "extract":
             from poom.workers import extract
             obj, _attempts = extract.run(args.path, args.schema, model=args.model)
-            print(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
+            observability.print_json(obj, separators=(",", ":"))
             return 0
 
         if args.cmd == "classify":
@@ -152,14 +156,12 @@ def main(argv=None):
                                   save=not args.no_save, runs_dir=args.runs_dir)
 
         if args.cmd == "stats":
-            from poom import observability
             if args.days <= 0:
                 raise PoomError("days must be positive")
             return observability.stats(days=args.days, path=args.log,
                                        feedback=args.feedback)
 
         if args.cmd == "feedback":
-            from poom import observability
             event_id, worker = args.event, args.worker
             if args.last:
                 row = observability.latest_event(worker=worker, path=args.log)
@@ -174,7 +176,7 @@ def main(argv=None):
             result = observability.add_feedback(
                 event_id, args.outcome, args.reason, worker=worker,
                 path=args.feedback_log)
-            print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+            observability.print_json(result, separators=(",", ":"))
             return 0
 
         if args.cmd == "route":
