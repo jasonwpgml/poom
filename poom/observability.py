@@ -5,12 +5,13 @@ import hashlib
 import json
 import os
 import statistics
+import sys
 import threading
 import time
 import uuid
 
 from poom import __version__
-from poom.errors import OK, PoomError, SCHEMA_FAIL
+from poom.errors import OK, PoomError, SCHEMA_FAIL, SchemaFail
 
 
 _LOCK = threading.Lock()
@@ -122,11 +123,11 @@ def _parse_time(value):
 def load_jsonl(path):
     rows = []
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, "rb") as fh:
             for line in fh:
                 try:
-                    row = json.loads(line)
-                except ValueError:
+                    row = json.loads(line.decode("utf-8-sig"))
+                except (ValueError, RecursionError):
                     continue
                 if isinstance(row, dict):
                     rows.append(row)
@@ -137,11 +138,14 @@ def load_jsonl(path):
 
 def load_recent(days=7, path=None, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
-    cutoff = now - dt.timedelta(days=days)
+    try:
+        cutoff = now - dt.timedelta(days=days)
+    except OverflowError:
+        raise SchemaFail("days exceeds the supported date range")
     rows = []
     for row in load_jsonl(path or log_path()):
         when = _parse_time(row.get("timestamp"))
-        if when is not None and cutoff <= when <= now:
+        if when is not None and when.tzinfo is not None and cutoff <= when <= now:
             rows.append(row)
     return rows
 
@@ -176,7 +180,8 @@ def add_feedback(event_id, outcome, reason=None, worker=None, path=None):
 
 def summarize(rows, feedback_rows=None):
     grouped = {}
-    feedback_by_event = {row.get("event_id"): row for row in (feedback_rows or [])}
+    feedback_by_event = {row["event_id"]: row for row in (feedback_rows or [])
+                         if isinstance(row.get("event_id"), str)}
     for row in rows:
         worker = row.get("worker")
         if isinstance(worker, str):
@@ -184,14 +189,17 @@ def summarize(rows, feedback_rows=None):
     out = []
     for worker in sorted(grouped):
         items = grouped[worker]
-        latencies = [float(item.get("latency_ms", 0)) for item in items]
+        latencies = [value for item in items
+                     if type(value := item.get("latency_ms")) in (int, float)
+                     and 0 <= value <= sys.float_info.max]
         attempts = {}
         outcomes = {}
         for item in items:
             key = str(item.get("attempts", 0))
             attempts[key] = attempts.get(key, 0) + 1
-            feedback = feedback_by_event.get(item.get("event_id"))
-            if feedback:
+            event_id = item.get("event_id")
+            feedback = feedback_by_event.get(event_id) if isinstance(event_id, str) else None
+            if feedback and isinstance(feedback.get("outcome"), str):
                 outcome = feedback.get("outcome", "unknown")
                 outcomes[outcome] = outcomes.get(outcome, 0) + 1
         out.append({

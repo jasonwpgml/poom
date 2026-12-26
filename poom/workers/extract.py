@@ -8,7 +8,7 @@ from poom.errors import NoInput, SchemaFail
 
 def read_source(path):
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8-sig") as fh:
             source = fh.read()
     except (OSError, UnicodeError):
         raise NoInput("unable to read input document")
@@ -19,9 +19,10 @@ def read_source(path):
 
 def read_schema(path):
     try:
-        with open(path, encoding="utf-8") as fh:
-            schema = json.load(fh)
-    except (OSError, UnicodeError, ValueError):
+        with open(path, encoding="utf-8-sig") as fh:
+            schema = json.load(fh, parse_float=validators.finite_float,
+                               parse_constant=validators.finite_float)
+    except (OSError, UnicodeError, ValueError, RecursionError):
         raise SchemaFail("schema file is not a valid JSON document")
     if not isinstance(schema, dict) or not schema:
         raise SchemaFail("schema must be a non-empty JSON object")
@@ -50,13 +51,13 @@ def _merge_values(values, schema, path="$"):
         merged = []
         for value in present:
             for item in value:
-                if item not in merged:
+                if not any(validators.json_equal(item, old) for old in merged):
                     merged.append(item)
         return merged
     nonempty = [value for value in present if value != ""]
     unique = []
     for value in nonempty:
-        if value not in unique:
+        if not any(validators.json_equal(value, old) for old in unique):
             unique.append(value)
     if len(unique) == 1:
         return unique[0]

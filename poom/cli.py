@@ -119,9 +119,14 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
 
     try:
+        if args.cmd in ("bench", "test") and not 0 <= args.gate <= 100:
+            raise SchemaFail("gate must be between 0 and 100 percent")
         if args.cmd == "bench":
             from poom import bench
-            sizes = tuple(int(s) for s in args.sizes.split(",") if s.strip())
+            try:
+                sizes = tuple(int(s) for s in args.sizes.split(",") if s.strip())
+            except ValueError:
+                raise SchemaFail("sizes must be comma-separated integers")
             return bench.run(n=args.calls, sizes_kb=sizes, model=args.model,
                              gate=args.gate, out_path=args.out, fewshot=args.fewshot)
 

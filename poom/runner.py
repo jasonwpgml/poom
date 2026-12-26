@@ -12,6 +12,7 @@ import time
 
 import requests
 
+from poom import validators
 from poom.errors import OllamaDown, SchemaFail
 
 HOST = os.environ.get("POOM_HOST", "http://localhost:11434")
@@ -29,7 +30,7 @@ _RUNTIME_CACHE = {}
 
 def load_prompt(name, **fields):
     """Prompts live in files, not in python strings."""
-    with open(os.path.join(PROMPTS_DIR, name), encoding="utf-8") as fh:
+    with open(os.path.join(PROMPTS_DIR, name), encoding="utf-8-sig") as fh:
         text = fh.read()
     values = {key.upper(): str(value) for key, value in fields.items()}
     # Substitute the original template in one pass. Inserted source text must
@@ -106,11 +107,17 @@ def call(prompt, schema, model=None, num_ctx=None, num_predict=256, seed=0):
         raise OllamaDown("Ollama returned a non-object response")
     wall_ms = (time.perf_counter() - started) * 1000.0
 
+    for key in ("prompt_eval_duration", "eval_duration", "prompt_eval_count", "eval_count"):
+        metric = data.get(key, 0)
+        if type(metric) is not int or not 0 <= metric <= 2**63 - 1:
+            raise OllamaDown("invalid Ollama metric: " + key)
+
     raw = data.get("response", "")
     try:
-        obj = json.loads(raw)
+        obj = json.loads(raw, parse_float=validators.finite_float,
+                         parse_constant=validators.finite_float)
         parse_ok = True
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         obj, parse_ok = None, False
 
     return Result(

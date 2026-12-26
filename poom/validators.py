@@ -10,6 +10,7 @@ Two layers, kept separate on purpose:
 A worker without a code-decidable validator does not get built.
 """
 
+import math
 import re
 
 _TYPES = {
@@ -36,6 +37,26 @@ def _type_ok(value, want):
     return isinstance(value, py)
 
 
+def finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("non-finite JSON number")
+    return value
+
+
+def json_equal(left, right):
+    """JSON numbers compare by value, but booleans are a separate type."""
+    if isinstance(left, bool) or isinstance(right, bool):
+        return left is right
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(
+            json_equal(value, right[key]) for key, value in left.items())
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(
+            json_equal(a, b) for a, b in zip(left, right))
+    return left == right
+
+
 def schema_errors(value, schema, path="$"):
     """Return a list of human-readable violations. Empty list == conforms.
 
@@ -57,9 +78,9 @@ def schema_errors(value, schema, path="$"):
             errs.append("%s: expected %s, got %s" % (path, "/".join(wants), type(value).__name__))
             return errs
 
-    if "enum" in schema and value not in schema["enum"]:
+    if "enum" in schema and not any(json_equal(value, item) for item in schema["enum"]):
         errs.append("%s: value not in enum" % path)
-    if "const" in schema and value != schema["const"]:
+    if "const" in schema and not json_equal(value, schema["const"]):
         errs.append("%s: does not match const" % path)
 
     if isinstance(value, str):
@@ -108,7 +129,7 @@ def schema_errors(value, schema, path="$"):
             errs.append("%s: more than maxItems" % path)
         if schema.get("uniqueItems") is True:
             for index, item in enumerate(value):
-                if item in value[:index]:
+                if any(json_equal(item, other) for other in value[:index]):
                     errs.append("%s: duplicate item" % path)
                     break
         if isinstance(schema.get("items"), (dict, bool)):
@@ -145,8 +166,23 @@ def schema_definition_errors(schema, path="$schema"):
             errs.append("%s: unsupported keyword %r" % (path, keyword))
     want = schema.get("type")
     wants = want if isinstance(want, list) else [want] if want is not None else []
-    if any(item not in _SCHEMA_TYPES for item in wants):
+    if "type" in schema and (not wants or any(
+            not isinstance(item, str) or item not in _SCHEMA_TYPES for item in wants)
+            or len(set(wants)) != len(wants)):
         errs.append("%s: unsupported type" % path)
+    for key in ("minLength", "maxLength", "minItems", "maxItems",
+                "minProperties", "maxProperties"):
+        if key in schema and (type(schema[key]) is not int or schema[key] < 0):
+            errs.append("%s.%s: expected a nonnegative integer" % (path, key))
+    for key in ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"):
+        bound = schema.get(key)
+        if key in schema and not (type(bound) is int or
+                                  isinstance(bound, float) and math.isfinite(bound)):
+            errs.append("%s.%s: expected a finite number" % (path, key))
+    if "uniqueItems" in schema and not isinstance(schema["uniqueItems"], bool):
+        errs.append("%s.uniqueItems: expected a boolean" % path)
+    if "enum" in schema and not isinstance(schema["enum"], list):
+        errs.append("%s.enum: expected an array" % path)
     props = schema.get("properties", {})
     if not isinstance(props, dict):
         errs.append("%s.properties: must be an object" % path)
@@ -162,12 +198,13 @@ def schema_definition_errors(schema, path="$schema"):
         errs.extend(schema_definition_errors(additional, path + ".additionalProperties"))
     if "required" in schema and not (
             isinstance(schema["required"], list)
-            and all(isinstance(item, str) for item in schema["required"])):
-        errs.append("%s.required: must be an array of strings" % path)
+            and all(isinstance(item, str) for item in schema["required"])
+            and len(set(schema["required"])) == len(schema["required"])):
+        errs.append("%s.required: must be an array of unique strings" % path)
     if "pattern" in schema:
         try:
             re.compile(schema["pattern"])
-        except (TypeError, re.error):
+        except (TypeError, re.error, OverflowError, RecursionError):
             errs.append("%s.pattern: invalid regular expression" % path)
     return errs
 

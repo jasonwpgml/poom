@@ -16,7 +16,7 @@ import statistics
 import time
 
 from poom import runner, validators
-from poom.errors import OllamaDown
+from poom.errors import OllamaDown, SchemaFail
 
 SCHEMA = {
     "type": "object",
@@ -196,6 +196,8 @@ def _table(headers, rows):
 
 def run(n=100, sizes_kb=DEFAULT_SIZES_KB, model=None, gate=90.0, out_path=None,
         fewshot=False):
+    if n <= 0 or not sizes_kb or any(size <= 0 for size in sizes_kb):
+        raise SchemaFail("calls and prefill sizes must be positive")
     model = model or runner.MODEL
     try:
         installed = runner.health()
@@ -265,14 +267,17 @@ def run(n=100, sizes_kb=DEFAULT_SIZES_KB, model=None, gate=90.0, out_path=None,
     xs = [c["kb"] for c in curve]
     a_wall, b_wall = _fit(xs, [c["wall_ms"] / 1000.0 for c in curve])
     a_pre, b_pre = _fit(xs, [c["prefill_ms"] / 1000.0 for c in curve])
-    breakeven = (a_wall / b_wall) if b_wall > 0 else float("inf")
+    breakeven = (a_wall / b_wall) if b_wall > 0 else None
     tok_per_kb = statistics.median(
         [c["prompt_tokens"] / float(c["kb"]) for c in curve])
 
     print("\ncost model (wall clock):  t(S) = %.2f s + %.3f s/KB * S" % (a_wall, b_wall))
     print("cost model (prefill):     p(S) = %.2f s + %.3f s/KB * S" % (a_pre, b_pre))
-    print("break-even file size:     %.1f KB   (~%.0f tokens of upper-agent context saved)"
-          % (breakeven, breakeven * tok_per_kb))
+    if breakeven is None:
+        print("break-even file size: unavailable (nonpositive slope)")
+    else:
+        print("break-even file size:     %.1f KB   (~%.0f tokens of upper-agent context saved)"
+              % (breakeven, breakeven * tok_per_kb))
     print("  = size where the per-KB term equals the fixed overhead; below it you pay")
     print("    mostly startup cost for little saved context, above it delegation dominates.")
 
@@ -280,7 +285,8 @@ def run(n=100, sizes_kb=DEFAULT_SIZES_KB, model=None, gate=90.0, out_path=None,
     print(_table(["file", "tokens kept out of context", "poom wall", "tok saved / s"],
                  [[("%dKB" % kb), "%.0f" % (kb * tok_per_kb),
                    "%.1f s" % (a_wall + b_wall * kb),
-                   "%.0f" % (kb * tok_per_kb / (a_wall + b_wall * kb))]
+                   "%.0f" % (kb * tok_per_kb / (a_wall + b_wall * kb))
+                   if a_wall + b_wall * kb > 0 else "-"]
                   for kb in (1, 2, 4, 8, 16, 32, 50)]))
 
     verdict = "PASS" if schema_rate >= gate else "FAIL"
@@ -288,7 +294,7 @@ def run(n=100, sizes_kb=DEFAULT_SIZES_KB, model=None, gate=90.0, out_path=None,
 
     out_path = out_path or os.path.join(
         os.path.expanduser("~"), ".poom", "bench-%d.json" % int(time.time()))
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as fh:
         json.dump({
             "model": model, "host": runner.HOST, "n": n,

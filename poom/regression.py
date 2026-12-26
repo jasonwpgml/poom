@@ -5,7 +5,7 @@ import os
 import tempfile
 import time
 
-from poom import runner
+from poom import runner, validators
 from poom.errors import PoomError, SchemaFail
 from poom.workers import classify, commit, extract
 
@@ -17,14 +17,14 @@ WORKERS = ("commit", "extract", "classify")
 def _load_cases(root, worker):
     path = os.path.join(root, worker, "cases.json")
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8-sig") as fh:
             cases = json.load(fh)
     except (OSError, UnicodeError, ValueError):
         raise SchemaFail("unable to load %s golden cases" % worker)
     if not isinstance(cases, list) or len(cases) != 20:
         raise SchemaFail("%s golden set must contain exactly 20 cases" % worker)
     ids = [case.get("id") for case in cases if isinstance(case, dict)]
-    if len(ids) != 20 or len(set(ids)) != 20 or not all(isinstance(item, str) for item in ids):
+    if len(ids) != 20 or not all(isinstance(item, str) for item in ids) or len(set(ids)) != 20:
         raise SchemaFail("%s golden cases require 20 unique string ids" % worker)
     return cases
 
@@ -45,9 +45,19 @@ def _commit_matches(obj, expected):
 
 
 def _run_case(worker, case, model):
+    if not isinstance(case["input"], str):
+        # None would tell commit.run to read the real staged diff.
+        raise ValueError("golden input must be a string")
     if worker == "commit":
+        expected = case["expected"]
+        if not isinstance(expected, dict) or not isinstance(expected.get("prefix", ""), str):
+            raise ValueError("invalid commit expectations")
+        for key in ("prefixes", "contains", "contains_any"):
+            items = expected.get(key, [])
+            if not isinstance(items, list) or not all(isinstance(s, str) for s in items):
+                raise ValueError("invalid commit expectation: " + key)
         obj, attempts = commit.run(source=case["input"], model=model)
-        return _commit_matches(obj, case["expected"]), attempts
+        return _commit_matches(obj, expected), attempts
 
     with tempfile.TemporaryDirectory(prefix="poom-golden-") as temp_dir:
         source_path = os.path.join(temp_dir, "source.txt")
@@ -58,7 +68,7 @@ def _run_case(worker, case, model):
             with open(schema_path, "w", encoding="utf-8") as fh:
                 json.dump(case["schema"], fh, ensure_ascii=False)
             obj, attempts = extract.run(source_path, schema_path, model=model)
-            return obj == case["expected"], attempts
+            return validators.json_equal(obj, case["expected"]), attempts
         obj, attempts = classify.run(
             source_path, case["labels"], bias=case.get("bias"),
             threshold=case.get("threshold"), model=model)
@@ -67,7 +77,7 @@ def _run_case(worker, case, model):
 
 def _load_previous(path):
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8-sig") as fh:
             data = json.load(fh)
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError, UnicodeError):

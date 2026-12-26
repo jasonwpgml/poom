@@ -6,6 +6,7 @@ import uuid
 
 from poom import observability
 from poom.errors import NoInput, SchemaFail
+from poom.workers.classify import normalize_labels
 from poom.workers.commit import staged_diff
 
 
@@ -44,9 +45,11 @@ def decide(task, path=None, schema=None, labels=None, mode=None, cwd=None,
         if task == "extract":
             contract = bool(schema) and os.path.isfile(schema)
         else:
-            parsed = [item.strip().casefold() for item in (labels or "").split(",")
-                      if item.strip()]
-            contract = len(parsed) >= 2 and len(set(parsed)) == len(parsed)
+            try:
+                normalize_labels((labels or "").split(","))
+                contract = True
+            except SchemaFail:
+                contract = False
         if not contract:
             reason = "missing_explicit_contract"
         elif input_size < MIN_DELEGATE_BYTES:

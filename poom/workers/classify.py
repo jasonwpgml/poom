@@ -19,6 +19,14 @@ SCHEMA = {
 
 
 def normalize_labels(labels):
+    if isinstance(labels, str):
+        raise SchemaFail("labels must be a collection of strings")
+    try:
+        labels = list(labels)
+    except TypeError:
+        raise SchemaFail("labels must be a collection of strings")
+    if not all(isinstance(label, str) for label in labels):
+        raise SchemaFail("labels must be strings")
     cleaned = [label.strip() for label in labels if label.strip()]
     folded = [label.casefold() for label in cleaned]
     if len(cleaned) < 2:
