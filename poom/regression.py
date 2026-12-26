@@ -107,7 +107,12 @@ def run(root=None, last_path=None, gate=90.0, model=None, only=None, save=True,
     selected = (only,) if only else WORKERS
     last_path = last_path or os.path.join(os.path.expanduser("~"), ".poom", "test-last.json")
     previous = _load_previous(last_path)
-    previous_rates = previous.get("rates", {}) if isinstance(previous.get("rates"), dict) else {}
+    previous_rates = {}
+    if isinstance(previous.get("rates"), dict):
+        previous_rates = {
+            worker: value for worker, value in previous["rates"].items()
+            if type(value) in (int, float) and 0 <= value <= 100
+        }
     results = {}
     regressions = []
 
@@ -136,7 +141,7 @@ def run(root=None, last_path=None, gate=90.0, model=None, only=None, save=True,
         passed_count = sum(row["passed"] for row in rows)
         rate = 100.0 * passed_count / len(rows)
         previous_rate = previous_rates.get(worker)
-        delta = rate - previous_rate if isinstance(previous_rate, (int, float)) else None
+        delta = rate - previous_rate if previous_rate is not None else None
         if delta is not None and delta <= -10.0:
             regressions.append(worker)
         results[worker] = {"passed": passed_count, "total": len(rows),

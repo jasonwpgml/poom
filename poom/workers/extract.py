@@ -22,6 +22,8 @@ def read_schema(path):
         with open(path, encoding="utf-8-sig") as fh:
             schema = json.load(fh, parse_float=validators.finite_float,
                                parse_constant=validators.finite_float)
+        # JSON escapes can introduce lone surrogates even in a UTF-8 file.
+        json.dumps(schema, ensure_ascii=False).encode("utf-8")
     except (OSError, UnicodeError, ValueError, RecursionError):
         raise SchemaFail("schema file is not a valid JSON document")
     if not isinstance(schema, dict) or not schema:

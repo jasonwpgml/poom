@@ -191,3 +191,46 @@ def test_schema_rejects_non_json_constant(tmp_path):
     path.write_bytes(b'{"const": [NaN]}')
     with pytest.raises(SchemaFail):
         extract.read_schema(path)
+
+
+@pytest.mark.parametrize("endpoint", ["generate", "health", "metadata"])
+def test_deep_ollama_envelope(endpoint):
+    with patch.object(runner.requests, "get") as get, \
+            patch.object(runner.requests, "post") as post, \
+            patch.object(runner, "_RUNTIME_CACHE", {}):
+        get.return_value.json.side_effect = RecursionError
+        post.return_value.json.side_effect = RecursionError
+        if endpoint == "metadata":
+            assert runner.runtime_metadata("test") == {"model": "test"}
+        else:
+            with pytest.raises(OllamaDown):
+                if endpoint == "health":
+                    runner.health()
+                else:
+                    runner.call("x", {})
+
+
+@pytest.mark.parametrize("bad_rate", [10**400, float("inf"), True, 120])
+def test_invalid_baseline_rate_does_not_affect_other_workers(tmp_path, bad_rate):
+    path = tmp_path / "baseline.json"
+    path.write_text(json.dumps({"rates": {"commit": bad_rate, "extract": 95}}),
+                    encoding="utf-8")
+    with patch.object(regression, "_load_cases", return_value=[{"id": "x"}]), \
+            patch.object(regression, "_run_case", return_value=(True, 1)):
+        assert regression.run(only="commit", last_path=path, model="test") == 0
+    result = json.loads(path.read_text(encoding="utf-8"))
+    assert result["workers"]["commit"]["delta"] is None
+    assert result["rates"] == {"commit": 100, "extract": 95}
+
+
+def test_unpaired_surrogate_in_schema_fails_before_inference(tmp_path):
+    source = tmp_path / "input"
+    source.write_bytes(b"example")
+    schema = tmp_path / "schema"
+    schema.write_bytes(br'{"properties":{"\ud800":{"type":"string"}}}')
+    with patch.object(observability, "record"), \
+            patch.object(runner, "run_with_retries", side_effect=AssertionError), \
+            pytest.raises(SchemaFail):
+        extract.run(source, schema)
+    schema.write_bytes(br'{"const":"\ud83d\ude00"}')
+    assert extract.read_schema(schema) == {"const": "\U0001f600"}

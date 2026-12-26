@@ -101,7 +101,7 @@ def call(prompt, schema, model=None, num_ctx=None, num_predict=256, seed=0):
         resp = requests.post(HOST + "/api/generate", json=body, timeout=TIMEOUT)
         resp.raise_for_status()
         data = resp.json()
-    except (requests.exceptions.RequestException, ValueError, TypeError) as exc:
+    except (requests.exceptions.RequestException, ValueError, TypeError, RecursionError) as exc:
         raise OllamaDown("%s: %s" % (type(exc).__name__, exc))
     if not isinstance(data, dict):
         raise OllamaDown("Ollama returned a non-object response")
@@ -143,7 +143,7 @@ def health():
             raise ValueError("non-object health response")
         return [m["name"] for m in data.get("models", [])
                 if isinstance(m, dict) and isinstance(m.get("name"), str)]
-    except (requests.exceptions.RequestException, ValueError, TypeError) as exc:
+    except (requests.exceptions.RequestException, ValueError, TypeError, RecursionError) as exc:
         raise OllamaDown("%s: %s" % (type(exc).__name__, exc))
 
 
@@ -166,7 +166,8 @@ def runtime_metadata(model=None):
         value = version.json().get("version")
         if isinstance(value, str):
             metadata["ollama_version"] = value
-    except (requests.exceptions.RequestException, ValueError, TypeError, AttributeError):
+    except (requests.exceptions.RequestException, ValueError, TypeError,
+            AttributeError, RecursionError):
         pass
     _RUNTIME_CACHE[selected] = dict(metadata)
     return metadata
