@@ -19,7 +19,7 @@ def _load_cases(root, worker):
     try:
         with open(path, encoding="utf-8-sig") as fh:
             cases = json.load(fh)
-    except (OSError, UnicodeError, ValueError):
+    except (OSError, UnicodeError, ValueError, RecursionError):
         raise SchemaFail("unable to load %s golden cases" % worker)
     if not isinstance(cases, list) or len(cases) != 20:
         raise SchemaFail("%s golden set must contain exactly 20 cases" % worker)
@@ -80,7 +80,7 @@ def _load_previous(path):
         with open(path, encoding="utf-8-sig") as fh:
             data = json.load(fh)
         return data if isinstance(data, dict) else {}
-    except (OSError, ValueError, UnicodeError):
+    except (OSError, ValueError, UnicodeError, RecursionError):
         return {}
 
 

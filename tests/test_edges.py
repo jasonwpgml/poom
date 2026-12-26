@@ -143,6 +143,15 @@ def test_unrepresentable_window(command, capsys):
     assert json.loads(capsys.readouterr().out)["error"] == "SCHEMA_FAIL"
 
 
+def test_deeply_nested_regression_files_follow_invalid_json_handling(tmp_path):
+    (tmp_path / "commit").mkdir()
+    path = tmp_path / "commit" / "cases.json"
+    path.write_bytes(b"[" * 10000 + b"]" * 10000)
+    with pytest.raises(SchemaFail):
+        regression._load_cases(tmp_path, "commit")
+    assert regression._load_previous(path) == {}
+
+
 def test_atomic_save_failure_keeps_previous_and_removes_temp(tmp_path):
     path = tmp_path / "baseline.json"
     path.write_bytes(b"{}")
