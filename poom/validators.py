@@ -185,7 +185,7 @@ def commit_errors(obj):
     msg = obj.get("message")
     if not isinstance(msg, str):
         return ["message: not a string"]
-    if "\n" in msg or "\r" in msg:
+    if msg and msg.splitlines() != [msg]:
         errs.append("message: contains a newline")
     stripped = msg.strip()
     if stripped.startswith(_BAD_PREFIX):

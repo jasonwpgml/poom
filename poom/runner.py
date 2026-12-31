@@ -76,8 +76,9 @@ class Result(object):
 
 def call(prompt, schema, model=None, num_ctx=None, num_predict=256, seed=0):
     """One call. Fails closed on transport/context errors, not bad model JSON."""
-    required_ctx = est_tokens(prompt) + 768
-    selected_ctx = num_ctx or auto_num_ctx(prompt)
+    reserve = max(768, num_predict)
+    required_ctx = est_tokens(prompt) + reserve
+    selected_ctx = num_ctx or auto_num_ctx(prompt, reserve=reserve)
     if selected_ctx < required_ctx:
         raise SchemaFail("num_ctx %d is below estimated requirement %d" %
                          (selected_ctx, required_ctx))
@@ -180,9 +181,9 @@ def _failure(state, mode):
 def halves(text):
     """Split at the nearest line boundary to the midpoint (attempt-3 chunking)."""
     mid = len(text) // 2
-    cut = text.rfind("\n", 0, mid)
-    if cut <= 0:
-        cut = mid
+    boundaries = (text.rfind("\n", 1, mid), text.find("\n", mid, len(text) - 1))
+    cut = min((pos for pos in boundaries if pos > 0),
+              key=lambda pos: abs(pos - mid), default=mid)
     return text[:cut], text[cut:]
 
 
@@ -228,11 +229,16 @@ def run_with_retries(build_prompt, schema, validate, source, fewshot,
             last = "response was not valid JSON"
 
     # attempt 3: chunk and merge
-    attempts += 1
-    state["attempts"] = attempts
     if merge is not None and len(source) > 1:
+        attempts += 1
+        state["attempts"] = attempts
         parts = []
-        for chunk in halves(source):
+        chunks = halves(source)
+        for chunk in chunks:
+            if parts and chunk == chunks[0]:
+                # Identical halves need two merge inputs but only one inference.
+                parts.append(parts[0])
+                continue
             res = call(build_prompt(chunk, fewshot + "\n" + correction), schema, model=model,
                        num_predict=num_predict)
             _observe_result(state, res)

@@ -25,7 +25,7 @@ def normalize_labels(labels):
         raise SchemaFail("at least two non-empty labels are required")
     if len(set(folded)) != len(folded):
         raise SchemaFail("labels must be unique ignoring case")
-    if any("\n" in label or "\r" in label or len(label) > 128 for label in cleaned):
+    if any(len(label.splitlines()) > 1 or len(label) > 128 for label in cleaned):
         raise SchemaFail("labels must be single-line strings of at most 128 characters")
     return cleaned
 

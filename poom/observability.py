@@ -148,7 +148,10 @@ def load_recent(days=7, path=None, now=None):
 
 def latest_event(worker=None, path=None):
     for row in reversed(load_jsonl(path or log_path())):
-        if isinstance(row.get("event_id"), str) and (worker is None or row.get("worker") == worker):
+        event_id = row.get("event_id")
+        if not isinstance(event_id, str) or not event_id.strip():
+            continue
+        if worker is None or row.get("worker") == worker:
             return row
     return None
 

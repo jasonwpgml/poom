@@ -51,7 +51,7 @@ def _run_case(worker, case, model):
 
     with tempfile.TemporaryDirectory(prefix="poom-golden-") as temp_dir:
         source_path = os.path.join(temp_dir, "source.txt")
-        with open(source_path, "w", encoding="utf-8") as fh:
+        with open(source_path, "w", encoding="utf-8", newline="") as fh:
             fh.write(case["input"])
         if worker == "extract":
             schema_path = os.path.join(temp_dir, "schema.json")
@@ -158,8 +158,10 @@ def run(root=None, last_path=None, gate=90.0, model=None, only=None, save=True,
             _save(last_path, output)
             print("baseline promoted: %s" % last_path)
         else:
-            candidate_path = os.path.join(os.path.dirname(last_path),
-                                          "test-candidate.json")
+            candidate_name = "test-candidate.json"
+            if os.path.normcase(os.path.basename(last_path)) == candidate_name:
+                candidate_name = "test-candidate-failed.json"
+            candidate_path = os.path.join(os.path.dirname(last_path), candidate_name)
             _save(candidate_path, output)
             print("baseline unchanged; failed candidate: %s" % candidate_path)
 

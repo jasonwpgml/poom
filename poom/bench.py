@@ -247,7 +247,7 @@ def run(n=100, sizes_kb=DEFAULT_SIZES_KB, model=None, gate=90.0, out_path=None,
         print(_table(["mode", "count"],
                      sorted([[k, v] for k, v in fails.items()], key=lambda x: -x[1])))
 
-    lens = [r["msg_len"] for r in rows if r["msg_len"]]
+    lens = [r["msg_len"] for r in rows if r["msg_len"] is not None]
     if lens:
         print("\nmessage length (chars, limit %d):" % validators.COMMIT_MAX)
         print(_table(["min", "median", "p95", "max", "over limit"],
