@@ -10,6 +10,7 @@ Two layers, kept separate on purpose:
 A worker without a code-decidable validator does not get built.
 """
 
+import math
 import re
 
 _TYPES = {
@@ -23,7 +24,7 @@ _TYPES = {
 
 def _type_ok(value, want):
     if want == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
+        return _is_number(value)
     if want == "integer":
         return isinstance(value, int) and not isinstance(value, bool)
     if want == "boolean":
@@ -131,6 +132,18 @@ _SCHEMA_KEYWORDS = {
 }
 _SCHEMA_TYPES = {"object", "array", "string", "number", "integer",
                  "boolean", "null"}
+_NUMBER_KEYWORDS = ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum")
+_COUNT_KEYWORDS = ("minLength", "maxLength", "minItems", "maxItems",
+                   "minProperties", "maxProperties")
+
+
+def _is_number(value):
+    """A JSON number: NaN and Infinity are not, and printing them breaks callers."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
 
 
 def schema_definition_errors(schema, path="$schema"):
@@ -145,8 +158,21 @@ def schema_definition_errors(schema, path="$schema"):
             errs.append("%s: unsupported keyword %r" % (path, keyword))
     want = schema.get("type")
     wants = want if isinstance(want, list) else [want] if want is not None else []
-    if any(item not in _SCHEMA_TYPES for item in wants):
+    if any(not isinstance(item, str) or item not in _SCHEMA_TYPES for item in wants):
         errs.append("%s: unsupported type" % path)
+    # A wrongly typed constraint would raise inside schema_errors() or be
+    # silently ignored, so it is rejected here, before any model call.
+    for keyword in _NUMBER_KEYWORDS:
+        if keyword in schema and not _is_number(schema[keyword]):
+            errs.append("%s.%s: must be a number" % (path, keyword))
+    for keyword in _COUNT_KEYWORDS:
+        value = schema.get(keyword, 0)
+        if not _is_number(value) or value < 0 or value != int(value):
+            errs.append("%s.%s: must be a non-negative integer" % (path, keyword))
+    if "enum" in schema and not isinstance(schema["enum"], list):
+        errs.append("%s.enum: must be an array" % path)
+    if "uniqueItems" in schema and not isinstance(schema["uniqueItems"], bool):
+        errs.append("%s.uniqueItems: must be a boolean" % path)
     props = schema.get("properties", {})
     if not isinstance(props, dict):
         errs.append("%s.properties: must be an object" % path)

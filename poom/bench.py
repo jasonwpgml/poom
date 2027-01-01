@@ -16,7 +16,7 @@ import statistics
 import time
 
 from poom import runner, validators
-from poom.errors import OllamaDown
+from poom.errors import OllamaDown, SchemaFail
 
 SCHEMA = {
     "type": "object",
@@ -197,6 +197,12 @@ def _table(headers, rows):
 def run(n=100, sizes_kb=DEFAULT_SIZES_KB, model=None, gate=90.0, out_path=None,
         fewshot=False):
     model = model or runner.MODEL
+    sizes_kb = tuple(sizes_kb)
+    if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+        raise SchemaFail("calls must be a positive integer")
+    if not sizes_kb or any(isinstance(kb, bool) or not isinstance(kb, int) or kb < 1
+                           for kb in sizes_kb):
+        raise SchemaFail("sizes must be a non-empty list of positive integers (KB)")
     try:
         installed = runner.health()
     except OllamaDown as exc:
@@ -288,7 +294,8 @@ def run(n=100, sizes_kb=DEFAULT_SIZES_KB, model=None, gate=90.0, out_path=None,
 
     out_path = out_path or os.path.join(
         os.path.expanduser("~"), ".poom", "bench-%d.json" % int(time.time()))
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    # abspath: a bare file name has no directory part and makedirs("") raises.
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as fh:
         json.dump({
             "model": model, "host": runner.HOST, "n": n,

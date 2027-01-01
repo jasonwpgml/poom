@@ -20,7 +20,8 @@ SCHEMA = {
 def staged_diff(cwd=None):
     try:
         proc = subprocess.run(
-            ["git", "diff", "--cached", "--no-ext-diff", "--"],
+            # --no-color: color.ui/color.diff=always would add escape codes.
+            ["git", "diff", "--cached", "--no-ext-diff", "--no-color", "--"],
             cwd=cwd, capture_output=True, text=True, encoding="utf-8",
             errors="replace", check=False)
     except (OSError, ValueError):

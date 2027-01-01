@@ -14,14 +14,30 @@ import requests
 
 from poom.errors import OllamaDown, SchemaFail
 
-HOST = os.environ.get("POOM_HOST", "http://localhost:11434")
-MODEL = os.environ.get("POOM_MODEL", "qwen2.5-coder:14b")
-KEEP_ALIVE = os.environ.get("POOM_KEEP_ALIVE", "10m")
-TIMEOUT = float(os.environ.get("POOM_TIMEOUT", "600"))
+
+def _env(name, default):
+    """A variable that is set but blank means "not configured"."""
+    value = os.environ.get(name, "").strip()
+    return value or default
+
+
+def _env_number(name, default, convert):
+    return convert(_env(name, default))
+
+
+def _host():
+    # A trailing slash would produce "//api/..." and a redirect that drops POST.
+    return _env("POOM_HOST", "http://localhost:11434").rstrip("/")
+
+
+HOST = _host()
+MODEL = _env("POOM_MODEL", "qwen2.5-coder:14b")
+KEEP_ALIVE = _env("POOM_KEEP_ALIVE", "10m")
+TIMEOUT = _env_number("POOM_TIMEOUT", "600", float)
 
 # qwen2.5-coder:14b trains at 32k. Ollama defaults num_ctx to 4096, which would
 # silently truncate a 20KB input — the exact failure this tool must never have.
-MAX_CTX = int(os.environ.get("POOM_MAX_CTX", "32768"))
+MAX_CTX = _env_number("POOM_MAX_CTX", "32768", int)
 MIN_CTX = 4096
 PROMPTS_DIR = os.path.join(os.path.dirname(__file__), "prompts")
 _RUNTIME_CACHE = {}
@@ -61,6 +77,10 @@ def auto_num_ctx(prompt, reserve=768):
     while ctx < need and ctx < MAX_CTX:
         ctx *= 2
     return min(ctx, MAX_CTX)
+
+
+def _reject_constant(name):
+    raise ValueError("non-finite JSON constant %s" % name)
 
 
 class Result(object):
@@ -109,7 +129,8 @@ def call(prompt, schema, model=None, num_ctx=None, num_predict=256, seed=0):
 
     raw = data.get("response", "")
     try:
-        obj = json.loads(raw)
+        # NaN/Infinity are Python extensions, not JSON; a caller could not parse them.
+        obj = json.loads(raw, parse_constant=_reject_constant)
         parse_ok = True
     except (ValueError, TypeError):
         obj, parse_ok = None, False
@@ -179,10 +200,16 @@ def _failure(state, mode):
 
 
 def halves(text):
-    """Split at the nearest line boundary to the midpoint (attempt-3 chunking)."""
-    mid = len(text) // 2
-    boundaries = (text.rfind("\n", 1, mid), text.find("\n", mid, len(text) - 1))
-    cut = min((pos for pos in boundaries if pos > 0),
+    """Split at the nearest line boundary to the midpoint (attempt-3 chunking).
+
+    A boundary outside the middle half is ignored: cutting there would leave one
+    chunk that is nearly the whole input, which is a resend and not a split.
+    """
+    size = len(text)
+    mid = size // 2
+    low, high = size // 4, size - size // 4
+    boundaries = (text.rfind("\n", 1, mid), text.find("\n", mid, size - 1))
+    cut = min((pos for pos in boundaries if pos > 0 and low <= pos <= high),
               key=lambda pos: abs(pos - mid), default=mid)
     return text[:cut], text[cut:]
 

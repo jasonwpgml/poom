@@ -3,6 +3,7 @@
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import statistics
 import threading
@@ -14,6 +15,8 @@ from poom.errors import OK, PoomError, SCHEMA_FAIL
 
 
 _LOCK = threading.Lock()
+# Log-only code for a call that was interrupted before it produced a result.
+INTERRUPTED = "INTERRUPTED"
 _STATE_FIELDS = (
     "model", "model_digest", "ollama_version", "prompt_hash", "schema_hash",
     "labels_hash", "prompt_tokens", "gen_tokens", "num_ctx", "confidence",
@@ -51,6 +54,10 @@ def invoke(worker, state, operation):
     except Exception:
         code = SCHEMA_FAIL
         raise
+    except BaseException:
+        # Ctrl-C or SystemExit mid-call: the result never existed, so not OK.
+        code = INTERRUPTED
+        raise
     finally:
         record(worker=worker, input_size=state.get("input_size", 0),
                attempts=state.get("attempts", 0), code=code,
@@ -58,21 +65,26 @@ def invoke(worker, state, operation):
                state=state)
 
 
+def _env_path(name, default):
+    """A blank variable is "not set"; it must not resolve to the working directory."""
+    value = os.environ.get(name, "")
+    return value if value.strip() else default
+
+
 def data_dir():
-    return os.environ.get("POOM_DATA_DIR",
-                          os.path.join(os.path.expanduser("~"), ".poom"))
+    return _env_path("POOM_DATA_DIR", os.path.join(os.path.expanduser("~"), ".poom"))
 
 
 def log_path():
-    return os.environ.get("POOM_LOG", os.path.join(data_dir(), "log.jsonl"))
+    return _env_path("POOM_LOG", os.path.join(data_dir(), "log.jsonl"))
 
 
 def feedback_path():
-    return os.environ.get("POOM_FEEDBACK", os.path.join(data_dir(), "feedback.jsonl"))
+    return _env_path("POOM_FEEDBACK", os.path.join(data_dir(), "feedback.jsonl"))
 
 
 def router_log_path():
-    return os.environ.get("POOM_ROUTER_LOG", os.path.join(data_dir(), "router.jsonl"))
+    return _env_path("POOM_ROUTER_LOG", os.path.join(data_dir(), "router.jsonl"))
 
 
 def _append_jsonl(target, row):
@@ -114,15 +126,33 @@ def _parse_time(value):
     if not isinstance(value, str):
         return None
     try:
-        return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        when = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+    if when.tzinfo is None or when.utcoffset() is None:
+        # Poom only writes UTC. A naive value cannot be compared with an aware
+        # "now" (TypeError), so read it as UTC instead of crashing the report.
+        when = when.replace(tzinfo=dt.timezone.utc)
+    return when
+
+
+def number(value, default=0.0):
+    """A finite float from a log field, or `default` for anything else."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    try:
+        value = float(value)
+    except OverflowError:
+        return default
+    return value if math.isfinite(value) else default
 
 
 def load_jsonl(path):
     rows = []
     try:
-        with open(path, encoding="utf-8") as fh:
+        # utf-8-sig drops a leading BOM that would otherwise hide the first row;
+        # errors="replace" keeps one damaged line from failing every report.
+        with open(path, encoding="utf-8-sig", errors="replace") as fh:
             for line in fh:
                 try:
                     row = json.loads(line)
@@ -137,11 +167,20 @@ def load_jsonl(path):
 
 def load_recent(days=7, path=None, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
-    cutoff = now - dt.timedelta(days=days)
+    try:
+        cutoff = now - dt.timedelta(days=days)
+    except OverflowError:
+        cutoff = None  # the window reaches past the earliest representable date
     rows = []
     for row in load_jsonl(path or log_path()):
         when = _parse_time(row.get("timestamp"))
-        if when is not None and cutoff <= when <= now:
+        if when is None:
+            continue
+        try:
+            recent = (cutoff is None or cutoff <= when) and when <= now
+        except OverflowError:
+            continue  # an offset pushed the instant outside the supported range
+        if recent:
             rows.append(row)
     return rows
 
@@ -179,7 +218,8 @@ def add_feedback(event_id, outcome, reason=None, worker=None, path=None):
 
 def summarize(rows, feedback_rows=None):
     grouped = {}
-    feedback_by_event = {row.get("event_id"): row for row in (feedback_rows or [])}
+    feedback_by_event = {row["event_id"]: row for row in (feedback_rows or [])
+                         if isinstance(row.get("event_id"), str)}
     for row in rows:
         worker = row.get("worker")
         if isinstance(worker, str):
@@ -187,15 +227,19 @@ def summarize(rows, feedback_rows=None):
     out = []
     for worker in sorted(grouped):
         items = grouped[worker]
-        latencies = [float(item.get("latency_ms", 0)) for item in items]
+        latencies = [value for value in (number(item.get("latency_ms"), None)
+                                         for item in items) if value is not None]
         attempts = {}
         outcomes = {}
         for item in items:
             key = str(item.get("attempts", 0))
             attempts[key] = attempts.get(key, 0) + 1
-            feedback = feedback_by_event.get(item.get("event_id"))
+            event_id = item.get("event_id")
+            feedback = feedback_by_event.get(event_id) if isinstance(event_id, str) else None
             if feedback:
                 outcome = feedback.get("outcome", "unknown")
+                if not isinstance(outcome, str):
+                    outcome = "unknown"
                 outcomes[outcome] = outcomes.get(outcome, 0) + 1
         out.append({
             "worker": worker,

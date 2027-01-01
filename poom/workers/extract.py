@@ -8,18 +8,19 @@ from poom.errors import NoInput, SchemaFail
 
 def read_source(path):
     try:
-        with open(path, encoding="utf-8") as fh:
+        # utf-8-sig: a byte-order mark (Windows editors, PowerShell) is not text.
+        with open(path, encoding="utf-8-sig") as fh:
             source = fh.read()
     except (OSError, UnicodeError):
         raise NoInput("unable to read input document")
-    if not source:
+    if not source.strip():
         raise NoInput("input document is empty")
     return source
 
 
 def read_schema(path):
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8-sig") as fh:
             schema = json.load(fh)
     except (OSError, UnicodeError, ValueError):
         raise SchemaFail("schema file is not a valid JSON document")

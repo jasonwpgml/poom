@@ -17,7 +17,7 @@ WORKERS = ("commit", "extract", "classify")
 def _load_cases(root, worker):
     path = os.path.join(root, worker, "cases.json")
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8-sig") as fh:
             cases = json.load(fh)
     except (OSError, UnicodeError, ValueError):
         raise SchemaFail("unable to load %s golden cases" % worker)
@@ -67,7 +67,8 @@ def _run_case(worker, case, model):
 
 def _load_previous(path):
     try:
-        with open(path, encoding="utf-8") as fh:
+        # utf-8-sig: a baseline saved with a BOM must not read as "no baseline".
+        with open(path, encoding="utf-8-sig") as fh:
             data = json.load(fh)
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError, UnicodeError):
@@ -115,7 +116,7 @@ def run(root=None, last_path=None, gate=90.0, model=None, only=None, save=True,
                     code = "MISMATCH"
             except PoomError as exc:
                 passed, code = False, exc.code
-            except (KeyError, TypeError, ValueError):
+            except (AttributeError, KeyError, TypeError, ValueError):
                 passed, code = False, "INVALID_CASE"
             rows.append({"id": case["id"], "passed": passed, "code": code,
                          "attempts": attempts,

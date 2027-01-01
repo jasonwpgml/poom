@@ -110,9 +110,39 @@ def build_parser():
     return ap
 
 
+def _emit_json(obj, **kwargs):
+    """Print JSON; fall back to ASCII escapes when stdout cannot encode it.
+
+    A redirected stdout on Windows uses the legacy code page, so a non-ASCII
+    result would otherwise die with UnicodeEncodeError after the work is done.
+    The escaped form is the same JSON value.
+    """
+    try:
+        print(json.dumps(obj, ensure_ascii=False, **kwargs))
+    except UnicodeEncodeError:
+        print(json.dumps(obj, ensure_ascii=True, **kwargs))
+
+
+def _emit_text(text):
+    """Print a plain-text result, failing closed if stdout cannot encode it."""
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        raise SchemaFail("result is not representable in the stdout encoding; "
+                         "set PYTHONIOENCODING=utf-8")
+
+
 def _error(exc):
-    print(json.dumps({"error": exc.code, "reason": exc.reason}, ensure_ascii=False))
+    _emit_json({"error": exc.code, "reason": exc.reason})
     return exc.exit_code
+
+
+def _bench_sizes(text):
+    try:
+        sizes = tuple(int(item) for item in text.split(",") if item.strip())
+    except ValueError:
+        raise SchemaFail("sizes must be comma-separated positive integers (KB)")
+    return sizes
 
 
 def main(argv=None):
@@ -121,20 +151,23 @@ def main(argv=None):
     try:
         if args.cmd == "bench":
             from poom import bench
-            sizes = tuple(int(s) for s in args.sizes.split(",") if s.strip())
-            return bench.run(n=args.calls, sizes_kb=sizes, model=args.model,
+            return bench.run(n=args.calls, sizes_kb=_bench_sizes(args.sizes),
+                             model=args.model,
                              gate=args.gate, out_path=args.out, fewshot=args.fewshot)
 
         if args.cmd == "commit":
             from poom.workers import commit
             obj, _attempts = commit.run(model=args.model)
-            print(json.dumps(obj, ensure_ascii=False) if args.json else obj["message"])
+            if args.json:
+                _emit_json(obj)
+            else:
+                _emit_text(obj["message"])
             return 0
 
         if args.cmd == "extract":
             from poom.workers import extract
             obj, _attempts = extract.run(args.path, args.schema, model=args.model)
-            print(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
+            _emit_json(obj, separators=(",", ":"))
             return 0
 
         if args.cmd == "classify":
@@ -142,7 +175,7 @@ def main(argv=None):
             labels = args.labels.split(",")
             obj, _attempts = classify.run(args.path, labels, bias=args.bias,
                                           threshold=args.threshold, model=args.model)
-            print(obj["label"])
+            _emit_text(obj["label"])
             return 0
 
         if args.cmd == "test":
@@ -167,14 +200,15 @@ def main(argv=None):
                     raise NoInput("no matching v2 event found")
                 event_id, worker = row["event_id"], row.get("worker")
             else:
-                row = observability.find_event(event_id, path=args.log)
+                row = (observability.find_event(event_id, path=args.log)
+                       if event_id.strip() else None)
                 if row is None:
                     raise NoInput("event_id not found in the call log")
                 worker = row.get("worker")
             result = observability.add_feedback(
                 event_id, args.outcome, args.reason, worker=worker,
                 path=args.feedback_log)
-            print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+            _emit_json(result, separators=(",", ":"))
             return 0
 
         if args.cmd == "route":
